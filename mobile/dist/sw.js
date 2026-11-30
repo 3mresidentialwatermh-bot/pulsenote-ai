@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pulsenote-offline-v15';
+const CACHE_NAME = 'pulsenote-offline-v16';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -7,7 +7,7 @@ const PRECACHE_URLS = [
   '/icon-512.png',
   '/icon.png',
   '/favicon.ico',
-  '/_expo/static/js/web/index-b6da208f42ace0e237be0ed3ce119b41.js'
+  '/_expo/static/js/web/index-2300d74109ae7d8c3e688400dfe6342c.js'
 ];
 
 const scheduledTimers = new Map();

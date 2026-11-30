@@ -21,6 +21,7 @@ import {
   speakTextAloud,
   previewAlarmTone
 } from '../utils/sound';
+import { parseReminderLocally } from '../utils/localParser';
 
 const QUICK_PRESETS = [
   'Take medicine 3 times a day at 9:00 AM, 2:00 PM and 8:00 PM',
@@ -174,7 +175,7 @@ function exportNativeDeviceAlarmIcs(reminder, useAndroidClockIntent = false) {
     /android/i.test(navigator.userAgent || '')
   ) {
     const msg = encodeURIComponent(`PulseNote: ${reminder.title}`);
-    const intentUrl = `intent:#Intent;action=android.intent.action.SET_ALARM;i.android.intent.extra.alarm.HOUR=${hour};i.android.intent.extra.alarm.MINUTES=${minutes};S.android.intent.extra.alarm.MESSAGE=${msg};B.android.intent.extra.alarm.SKIP_UI=false;end`;
+    const intentUrl = `intent:#Intent;action=android.intent.action.SET_ALARM;i.android.intent.extra.alarm.HOUR=${hour};i.android.intent.extra.alarm.MINUTES=${minutes};S.android.intent.extra.alarm.MESSAGE=${msg};B.android.intent.extra.alarm.SKIP_UI=true;end`;
     window.location.href = intentUrl;
     return;
   }
@@ -681,8 +682,36 @@ export default function HomeScreen({ onNavigateTab }) {
     setBannerError('');
     setBannerSuccess('');
 
-    // Arm the Screen-Off Audio Keep-Alive Engine immediately on this user tap gesture!
+    // 1. Arm the Screen-Off Audio Keep-Alive Engine & Background Push IMMEDIATELY on this synchronous tap gesture!
     armScreenOffKeepAlive();
+    registerBackgroundPush(true).catch(() => {});
+
+    // 2. Compute the alarm time synchronously RIGHT NOW (before any async await) so Android Chrome
+    //    allows us to set the phone's built-in Hardware Clock automatically in the exact same tap without a 2nd popup modal!
+    const immediateText = (rawText.trim() || latestTranscriptRef.current.trim());
+    if (
+      autoSyncOsAlarm &&
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      /android/i.test(navigator.userAgent || '') &&
+      immediateText
+    ) {
+      const syncPreview = aiPreview || parseReminderLocally(immediateText, new Date());
+      if (syncPreview && syncPreview.scheduledAt) {
+        setTimeout(() => {
+          exportNativeDeviceAlarmIcs(
+            {
+              id: `sync_${Date.now()}`,
+              title: syncPreview.title || immediateText,
+              raw_input: immediateText,
+              scheduled_at: syncPreview.scheduledAt
+            },
+            true
+          );
+        }, 120);
+      }
+    }
+
     let latestBase64 = recordedAudioBase64;
     if (isRecording) {
       await stopVoiceRecording();
@@ -766,10 +795,6 @@ export default function HomeScreen({ onNavigateTab }) {
       );
       // Re-arm Screen-Off Audio Keep-Alive Engine with the newly created alarm
       armScreenOffKeepAlive();
-      if (autoSyncOsAlarm && result?.reminder) {
-        // Show the instant 1-tap User-Gesture Hardware Clock modal (because Android Chrome blocks async intent:// redirects after await fetch())
-        setClockSyncModalRem(result.reminder);
-      }
     } catch (err) {
       setBannerError(err.message || 'Could not create reminder.');
     } finally {

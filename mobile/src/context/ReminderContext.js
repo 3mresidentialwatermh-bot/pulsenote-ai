@@ -321,8 +321,26 @@ export function ReminderProvider({ children }) {
       }
 
       registerBackgroundPush(false);
+
+      // Automatically arm the Screen-Off Audio Keep-Alive Engine on the user's very first touch anywhere in the app!
+      const handleFirstUserTouch = () => {
+        const pending = reminders.filter(
+          (r) => r.status === 'pending' || r.status === 'snoozed'
+        );
+        const ok = startBackgroundKeepAliveLoop(
+          Math.max(1, pending.length),
+          pending[0]?.title || 'PulseNote Lock-Screen Guard'
+        );
+        if (ok) setKeepAliveArmed(true);
+      };
+      window.addEventListener('pointerdown', handleFirstUserTouch, { once: true });
+      window.addEventListener('touchstart', handleFirstUserTouch, { once: true });
+      return () => {
+        window.removeEventListener('pointerdown', handleFirstUserTouch);
+        window.removeEventListener('touchstart', handleFirstUserTouch);
+      };
     }
-  }, [token, registerBackgroundPush]);
+  }, [token, registerBackgroundPush, reminders]);
 
   // Real-time Alarm Scheduler Engine (checks every 1 second, works 100% offline!)
   useEffect(() => {
