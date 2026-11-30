@@ -9,6 +9,112 @@ let escalationStep = 0;
 let focusTickInterval = null;
 let focusNoiseNode = null;
 let focusNoiseGain = null;
+let keepAliveAudioEl = null;
+let keepAliveActive = false;
+
+/**
+ * Generates a 2-second near-silent (inaudible 1-LSB heartbeat) WAV data URI.
+ * Playing this looped HTML5 <audio> element with MediaSession metadata prevents
+ * Android & iOS from freezing the JavaScript timer thread when the phone screen is locked!
+ */
+function createKeepAliveWavDataUri() {
+  const sampleRate = 8000;
+  const numSamples = 16000; // 2 seconds
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, numSamples * 2, true);
+
+  // Write tiny 1-unit amplitude samples so Android's audio hardware mixer sees an active stream without making audible noise
+  for (let i = 0; i < numSamples; i++) {
+    view.setInt16(44 + i * 2, i % 2 === 0 ? 1 : -1, true);
+  }
+
+  let binary = '';
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const b64 =
+    typeof btoa === 'function'
+      ? btoa(binary)
+      : global.Buffer
+      ? global.Buffer.from(buffer).toString('base64')
+      : '';
+  return `data:audio/wav;base64,${b64}`;
+}
+
+export function startBackgroundKeepAliveLoop(activeCount = 1, nextTitle = '') {
+  if (Platform.OS !== 'web' || typeof window === 'undefined' || !window.Audio) {
+    return false;
+  }
+  try {
+    if (!keepAliveAudioEl) {
+      keepAliveAudioEl = new window.Audio(createKeepAliveWavDataUri());
+      keepAliveAudioEl.loop = true;
+      keepAliveAudioEl.volume = 0.01;
+    }
+
+    if (keepAliveAudioEl.paused) {
+      keepAliveAudioEl.play().then(() => {
+        keepAliveActive = true;
+      }).catch(() => {});
+    } else {
+      keepAliveActive = true;
+    }
+
+    // Also resume WebAudio context if suspended
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!webAudioCtx && AudioContext) {
+      webAudioCtx = new AudioContext();
+    }
+    if (webAudioCtx && webAudioCtx.state === 'suspended') {
+      webAudioCtx.resume().catch(() => {});
+    }
+
+    if ('mediaSession' in navigator && typeof window.MediaMetadata !== 'undefined') {
+      navigator.mediaSession.metadata = new window.MediaMetadata({
+        title: nextTitle
+          ? `⏰ Armed: ${nextTitle}`
+          : `⏰ ${activeCount} Active Alarm(s) Armed`,
+        artist: 'PulseNote AI • Lock-Screen Alarm Engine Active',
+        album: 'Keep-Alive Guard'
+      });
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+export function stopBackgroundKeepAliveLoop() {
+  if (keepAliveAudioEl) {
+    try {
+      keepAliveAudioEl.pause();
+    } catch (e) {}
+  }
+  keepAliveActive = false;
+}
+
+export function isBackgroundKeepAliveRunning() {
+  return !!(keepAliveAudioEl && !keepAliveAudioEl.paused);
+}
 
 /**
  * Plays synthesized alarm sound profile with progressive volume escalation:

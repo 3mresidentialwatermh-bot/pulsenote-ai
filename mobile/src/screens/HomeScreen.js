@@ -8,7 +8,8 @@ import {
   ScrollView,
   ActivityIndicator,
   Platform,
-  Linking
+  Linking,
+  Modal
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Audio } from 'expo-av';
@@ -233,9 +234,12 @@ export default function HomeScreen({ onNavigateTab }) {
     triggerAlarmNow,
     startFocusSession,
     pushStatus,
-    registerBackgroundPush
+    registerBackgroundPush,
+    keepAliveArmed,
+    armScreenOffKeepAlive
   } = useReminders();
-  const [autoSyncOsAlarm, setAutoSyncOsAlarm] = useState(false);
+  const [autoSyncOsAlarm, setAutoSyncOsAlarm] = useState(true);
+  const [clockSyncModalRem, setClockSyncModalRem] = useState(null);
 
   const [inputMode, setInputMode] = useState('text'); // 'text' | 'voice' | 'photo'
   const [rawText, setRawText] = useState('');
@@ -677,7 +681,8 @@ export default function HomeScreen({ onNavigateTab }) {
     setBannerError('');
     setBannerSuccess('');
 
-    // If user is still recording when they tap Save, stop and finalize the recording first
+    // Arm the Screen-Off Audio Keep-Alive Engine immediately on this user tap gesture!
+    armScreenOffKeepAlive();
     let latestBase64 = recordedAudioBase64;
     if (isRecording) {
       await stopVoiceRecording();
@@ -759,8 +764,11 @@ export default function HomeScreen({ onNavigateTab }) {
               result.reminder.scheduled_at
             ).toLocaleTimeString()}${result.quietHoursAdjusted ? ' (Adjusted for Quiet Hours)' : ''}`
       );
+      // Re-arm Screen-Off Audio Keep-Alive Engine with the newly created alarm
+      armScreenOffKeepAlive();
       if (autoSyncOsAlarm && result?.reminder) {
-        exportNativeDeviceAlarmIcs(result.reminder, true);
+        // Show the instant 1-tap User-Gesture Hardware Clock modal (because Android Chrome blocks async intent:// redirects after await fetch())
+        setClockSyncModalRem(result.reminder);
       }
     } catch (err) {
       setBannerError(err.message || 'Could not create reminder.');
@@ -871,12 +879,16 @@ export default function HomeScreen({ onNavigateTab }) {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Ionicons
                 name={
-                  pushStatus === 'enabled'
-                    ? 'notifications-circle'
+                  keepAliveArmed || pushStatus === 'enabled'
+                    ? 'shield-checkmark'
                     : 'alert-circle'
                 }
                 size={18}
-                color={pushStatus === 'enabled' ? '#34D399' : '#FBBF24'}
+                color={
+                  keepAliveArmed || pushStatus === 'enabled'
+                    ? '#34D399'
+                    : '#FBBF24'
+                }
               />
               <Text
                 style={{
@@ -885,55 +897,54 @@ export default function HomeScreen({ onNavigateTab }) {
                   fontWeight: '800'
                 }}
               >
-                {pushStatus === 'enabled'
-                  ? '🔔 Lock-Screen Background Push Active'
-                  : '⚠️ Enable Closed-App & Lock-Screen Alarms'}
+                {keepAliveArmed
+                  ? '🛡️ Screen-Off Lock-Screen Alarm Guard: ARMED'
+                  : '⚠️ Tap "Arm Lock-Screen Alarm" Before Locking Phone'}
               </Text>
             </View>
             <Text style={{ color: '#CBD5E1', fontSize: 11, marginTop: 3 }}>
-              {pushStatus === 'enabled'
-                ? 'Background Web Push + Service Worker timers are active. For 100% offline hardware clock ringing when app is swiped closed, enable Auto Phone Clock Sync.'
-                : 'Tap "Enable Background Push" below so your phone wakes up even when the app is minimized or screen is locked!'}
+              {keepAliveArmed
+                ? 'Active audio keep-alive prevents Android/iOS from freezing alarms while your screen is locked. For alarms when the app is completely swiped closed, keep Auto Phone Clock Sync ON.'
+                : 'Tap "Arm Lock-Screen Guard" below (or save any reminder) so your phone continues running the alarm timer even when the screen is locked!'}
             </Text>
           </View>
 
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {pushStatus !== 'enabled' && (
-              <TouchableOpacity
-                style={[
-                  styles.presetChip,
-                  {
-                    backgroundColor: '#F59E0B',
-                    borderColor: '#FBBF24',
-                    paddingVertical: 8,
-                    paddingHorizontal: 12
-                  }
-                ]}
-                onPress={async () => {
-                  const ok = await registerBackgroundPush(true);
-                  if (ok) {
-                    setBannerSuccess(
-                      'Lock-Screen Background Push Notifications enabled & connected!'
-                    );
-                  } else {
-                    setBannerError(
-                      'Please allow Notifications in your browser/phone settings for lock-screen alarms.'
-                    );
-                  }
+            <TouchableOpacity
+              style={[
+                styles.presetChip,
+                {
+                  backgroundColor: keepAliveArmed ? '#059669' : '#F59E0B',
+                  borderColor: keepAliveArmed ? '#34D399' : '#FBBF24',
+                  paddingVertical: 8,
+                  paddingHorizontal: 12
+                }
+              ]}
+              onPress={async () => {
+                armScreenOffKeepAlive();
+                await registerBackgroundPush(true);
+                setBannerSuccess(
+                  '🛡️ Screen-Off Alarm Guard & Lock-Screen Notifications ARMED! Your alarm will ring even when the screen turns off.'
+                );
+              }}
+            >
+              <Ionicons
+                name={keepAliveArmed ? 'shield-checkmark' : 'power'}
+                size={14}
+                color={keepAliveArmed ? '#FFFFFF' : '#0F172A'}
+              />
+              <Text
+                style={{
+                  color: keepAliveArmed ? '#FFFFFF' : '#0F172A',
+                  fontWeight: '800',
+                  fontSize: 12
                 }}
               >
-                <Ionicons name="notifications" size={14} color="#0F172A" />
-                <Text
-                  style={{
-                    color: '#0F172A',
-                    fontWeight: '800',
-                    fontSize: 12
-                  }}
-                >
-                  Enable Background Push
-                </Text>
-              </TouchableOpacity>
-            )}
+                {keepAliveArmed
+                  ? '🛡️ Lock-Screen Guard: ACTIVE'
+                  : '⚡ Arm Lock-Screen Guard & Push'}
+              </Text>
+            </TouchableOpacity>
 
             <TouchableOpacity
               style={[
@@ -2157,6 +2168,158 @@ export default function HomeScreen({ onNavigateTab }) {
           ))}
         </>
       )}
+
+      {/* User-Gesture Native Hardware Phone Clock Alarm Modal (Bypasses Android Chrome async intent blocker!) */}
+      <Modal
+        visible={!!clockSyncModalRem}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setClockSyncModalRem(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(15, 23, 42, 0.88)',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20
+          }}
+        >
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 420,
+              backgroundColor: '#1E293B',
+              borderRadius: 20,
+              padding: 22,
+              borderWidth: 1,
+              borderColor: '#38BDF8',
+              alignItems: 'center',
+              gap: 12
+            }}
+          >
+            <View
+              style={{
+                width: 64,
+                height: 64,
+                borderRadius: 32,
+                backgroundColor: 'rgba(56, 189, 248, 0.18)',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}
+            >
+              <Ionicons name="alarm" size={34} color="#38BDF8" />
+            </View>
+
+            <Text
+              style={{
+                color: '#F8FAFC',
+                fontSize: 18,
+                fontWeight: '800',
+                textAlign: 'center'
+              }}
+            >
+              ⏰ Sync to Phone Hardware Clock?
+            </Text>
+
+            {clockSyncModalRem && (
+              <Text
+                style={{
+                  color: '#7DD3FC',
+                  fontSize: 15,
+                  fontWeight: '700',
+                  textAlign: 'center'
+                }}
+              >
+                "{clockSyncModalRem.title}" at{' '}
+                {new Date(clockSyncModalRem.scheduled_at).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit'
+                })}
+              </Text>
+            )}
+
+            <Text
+              style={{
+                color: '#CBD5E1',
+                fontSize: 12,
+                textAlign: 'center',
+                lineHeight: 18
+              }}
+            >
+              Android requires a direct tap to open your system Clock app. Tap below to set a hardware phone alarm that rings even if your phone is locked, offline, and the app is closed!
+            </Text>
+
+            <TouchableOpacity
+              style={{
+                width: '100%',
+                backgroundColor: '#0284C7',
+                paddingVertical: 14,
+                borderRadius: 14,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                marginTop: 4
+              }}
+              onPress={() => {
+                const target = clockSyncModalRem;
+                setClockSyncModalRem(null);
+                if (target) {
+                  exportNativeDeviceAlarmIcs(target, true);
+                }
+              }}
+            >
+              <Ionicons name="alarm" size={20} color="#FFFFFF" />
+              <Text
+                style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800' }}
+              >
+                ⏰ Open Phone Clock & Set Hardware Alarm
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={{
+                width: '100%',
+                backgroundColor: 'rgba(52, 211, 153, 0.16)',
+                borderWidth: 1,
+                borderColor: '#34D399',
+                paddingVertical: 11,
+                borderRadius: 12,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8
+              }}
+              onPress={() => {
+                const target = clockSyncModalRem;
+                setClockSyncModalRem(null);
+                if (target) {
+                  exportNativeDeviceAlarmIcs(target, false);
+                }
+              }}
+            >
+              <Ionicons name="calendar" size={17} color="#34D399" />
+              <Text
+                style={{ color: '#6EE7B7', fontSize: 13, fontWeight: '700' }}
+              >
+                📅 Or Download Calendar .ics Alarm
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={{ paddingVertical: 8 }}
+              onPress={() => setClockSyncModalRem(null)}
+            >
+              <Text
+                style={{ color: '#94A3B8', fontSize: 13, fontWeight: '600' }}
+              >
+                Skip (Use In-App Lock-Screen Guard Only)
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }

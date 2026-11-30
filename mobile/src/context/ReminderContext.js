@@ -3,7 +3,12 @@ import { Vibration, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiRequest, API_BASE_URL } from '../config/api';
 import { useAuth } from './AuthContext';
-import { startAlarmRinging, stopAlarmRinging } from '../utils/sound';
+import {
+  startAlarmRinging,
+  stopAlarmRinging,
+  startBackgroundKeepAliveLoop,
+  stopBackgroundKeepAliveLoop
+} from '../utils/sound';
 import { parseReminderLocally, getLocalRepeatRuleMeta } from '../utils/localParser';
 
 const ReminderContext = createContext(null);
@@ -33,7 +38,23 @@ export function ReminderProvider({ children }) {
   const [focusTask, setFocusTask] = useState(null);
   const [focusDefaultMinutes, setFocusDefaultMinutes] = useState(25);
   const [pushStatus, setPushStatus] = useState('checking'); // 'checking' | 'enabled' | 'prompt' | 'denied' | 'unsupported'
+  const [keepAliveArmed, setKeepAliveArmed] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  const armScreenOffKeepAlive = useCallback(() => {
+    const pending = reminders.filter(
+      (r) => r.status === 'pending' || r.status === 'snoozed'
+    );
+    if (pending.length > 0) {
+      const ok = startBackgroundKeepAliveLoop(pending.length, pending[0]?.title || '');
+      if (ok) setKeepAliveArmed(true);
+      return ok;
+    } else {
+      stopBackgroundKeepAliveLoop();
+      setKeepAliveArmed(false);
+      return false;
+    }
+  }, [reminders]);
 
   function startFocusSession(reminder, minutes = 25) {
     stopAlarmRinging();
@@ -182,8 +203,19 @@ export function ReminderProvider({ children }) {
     }
   }, [token, fetchReminders, fetchLogs]);
 
-  // Sync reminders list into the Service Worker so background timers & Notification Triggers can fire even when tab is minimized
+  // Sync reminders list into the Service Worker + keep Screen-Off Audio Keep-Alive Engine armed whenever pending alarms exist
   useEffect(() => {
+    const pending = reminders.filter(
+      (r) => r.status === 'pending' || r.status === 'snoozed'
+    );
+    if (pending.length > 0) {
+      const ok = startBackgroundKeepAliveLoop(pending.length, pending[0]?.title || '');
+      if (ok) setKeepAliveArmed(true);
+    } else {
+      stopBackgroundKeepAliveLoop();
+      setKeepAliveArmed(false);
+    }
+
     if (
       Platform.OS === 'web' &&
       typeof navigator !== 'undefined' &&
@@ -194,9 +226,7 @@ export function ReminderProvider({ children }) {
           if (reg.active) {
             reg.active.postMessage({
               type: 'SYNC_REMINDERS',
-              reminders: reminders.filter(
-                (r) => r.status === 'pending' || r.status === 'snoozed'
-              )
+              reminders: pending
             });
           }
         })
@@ -900,6 +930,8 @@ export function ReminderProvider({ children }) {
         closeFocusSession,
         pushStatus,
         registerBackgroundPush,
+        keepAliveArmed,
+        armScreenOffKeepAlive,
         loading,
         fetchReminders,
         fetchLogs,
