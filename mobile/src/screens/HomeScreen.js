@@ -237,7 +237,9 @@ export default function HomeScreen({ onNavigateTab }) {
     pushStatus,
     registerBackgroundPush,
     keepAliveArmed,
-    armScreenOffKeepAlive
+    armScreenOffKeepAlive,
+    nativeAlarmsArmedCount,
+    openAndroidAlarmSettings
   } = useReminders();
   const [autoSyncOsAlarm, setAutoSyncOsAlarm] = useState(true);
   const [clockSyncModalRem, setClockSyncModalRem] = useState(null);
@@ -874,7 +876,58 @@ export default function HomeScreen({ onNavigateTab }) {
         )}
       </View>
 
-      {/* Lock-Screen & Closed-App Alarm Wake-Up Control Bar */}
+      {/* Native Android Hardware AlarmManager Banner (APK) OR Web Lock-Screen Guard Banner */}
+      {Platform.OS === 'android' ? (
+        <View
+          style={[
+            styles.composerCard,
+            {
+              backgroundColor: 'rgba(16, 185, 129, 0.14)',
+              borderColor: 'rgba(52, 211, 153, 0.5)',
+              paddingVertical: 12
+            }
+          ]}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10
+            }}
+          >
+            <View style={{ flex: 1, minWidth: 210 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Ionicons name="shield-checkmark" size={18} color="#34D399" />
+                <Text style={{ color: '#F8FAFC', fontSize: 13, fontWeight: '800' }}>
+                  🔔 Native Android Hardware AlarmManager Active ({nativeAlarmsArmedCount} Armed)
+                </Text>
+              </View>
+              <Text style={{ color: '#CBD5E1', fontSize: 11, marginTop: 3 }}>
+                All daily & scheduled alarms are registered directly in Android OS AlarmClock — they ring loudly on locked screens, offline, and even if the app is never opened!
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={[
+                styles.presetChip,
+                {
+                  backgroundColor: '#059669',
+                  borderColor: '#34D399',
+                  paddingVertical: 8,
+                  paddingHorizontal: 12
+                }
+              ]}
+              onPress={() => openAndroidAlarmSettings && openAndroidAlarmSettings()}
+            >
+              <Ionicons name="settings-outline" size={14} color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>
+                OS Alarm Settings
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : (
       <View
         style={[
           styles.composerCard,
@@ -1005,6 +1058,7 @@ export default function HomeScreen({ onNavigateTab }) {
           </View>
         </View>
       </View>
+      )}
 
       {/* 1. AI Daily Executive Briefing + Conversational AI Assistant Bar */}
       <View style={styles.composerCard}>

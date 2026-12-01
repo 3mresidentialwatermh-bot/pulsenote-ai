@@ -13,7 +13,7 @@ function resolveApiBaseUrl() {
     return window.location.origin;
   }
   return Platform.OS === 'android'
-    ? 'http://10.0.2.2:4000'
+    ? 'https://pulsenote-ai-live.loca.lt'
     : 'http://localhost:4000';
 }
 
@@ -28,16 +28,25 @@ export async function apiRequest(endpoint, { method = 'GET', token = null, body 
     headers['Content-Type'] = 'application/json';
   }
 
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 6500) : null;
+
   const config = {
     method,
-    headers
+    headers,
+    ...(controller ? { signal: controller.signal } : {})
   };
 
   if (body) {
     config.body = isFormData ? body : JSON.stringify(body);
   }
 
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, config);
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, config);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {

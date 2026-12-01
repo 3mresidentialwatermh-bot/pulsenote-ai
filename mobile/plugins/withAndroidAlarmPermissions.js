@@ -1,0 +1,77 @@
+const {
+  withAndroidManifest,
+  withAppBuildGradle
+} = require('@expo/config-plugins');
+
+const REQUIRED_PERMISSIONS = [
+  'android.permission.USE_EXACT_ALARM',
+  'android.permission.SCHEDULE_EXACT_ALARM',
+  'android.permission.RECEIVE_BOOT_COMPLETED',
+  'android.permission.WAKE_LOCK',
+  'android.permission.USE_FULL_SCREEN_INTENT',
+  'android.permission.POST_NOTIFICATIONS',
+  'android.permission.VIBRATE',
+  'android.permission.RECORD_AUDIO',
+  'android.permission.FOREGROUND_SERVICE',
+  'com.android.alarm.permission.SET_ALARM'
+];
+
+function withAndroidAlarmPermissions(config) {
+  // 1. Add all exact-alarm, boot-completed, wake-lock, and lock-screen display flags to AndroidManifest.xml
+  config = withAndroidManifest(config, (cfg) => {
+    const manifest = cfg.modResults.manifest;
+
+    if (!manifest['uses-permission']) {
+      manifest['uses-permission'] = [];
+    }
+
+    const existing = new Set(
+      manifest['uses-permission'].map((p) => p.$ && p.$['android:name'])
+    );
+
+    for (const perm of REQUIRED_PERMISSIONS) {
+      if (!existing.has(perm)) {
+        manifest['uses-permission'].push({
+          $: { 'android:name': perm }
+        });
+      }
+    }
+
+    // Enable showWhenLocked and turnScreenOn on MainActivity so full-screen alarm wakes the locked screen!
+    const app = manifest.application && manifest.application[0];
+    if (app && Array.isArray(app.activity)) {
+      const mainActivity = app.activity.find(
+        (act) => act.$ && act.$['android:name'] === '.MainActivity'
+      );
+      if (mainActivity) {
+        mainActivity.$['android:showWhenLocked'] = 'true';
+        mainActivity.$['android:turnScreenOn'] = 'true';
+      }
+    }
+
+    return cfg;
+  });
+
+  // 2. Ensure release APK is automatically signed with the debug keystore so it installs directly on any Android phone
+  config = withAppBuildGradle(config, (cfg) => {
+    if (cfg.modResults && typeof cfg.modResults.contents === 'string') {
+      let contents = cfg.modResults.contents;
+      if (
+        contents.includes('buildTypes {') &&
+        contents.includes('release {') &&
+        !contents.includes('signingConfig signingConfigs.debug')
+      ) {
+        contents = contents.replace(
+          /release\s*\{/,
+          'release {\n            signingConfig signingConfigs.debug'
+        );
+      }
+      cfg.modResults.contents = contents;
+    }
+    return cfg;
+  });
+
+  return config;
+}
+
+module.exports = withAndroidAlarmPermissions;

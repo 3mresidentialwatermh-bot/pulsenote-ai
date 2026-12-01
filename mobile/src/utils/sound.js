@@ -1,8 +1,10 @@
 import { Platform } from 'react-native';
 import { Audio } from 'expo-av';
+import * as Speech from 'expo-speech';
 import { API_BASE_URL } from '../config/api';
 
 let alarmInterval = null;
+let nativeAlarmSound = null;
 let webAudioCtx = null;
 let currentVoiceSound = null;
 let escalationStep = 0;
@@ -190,6 +192,7 @@ export function previewAlarmTone(profile = 'classic') {
 }
 
 export function speakTextAloud(text) {
+  if (!text) return;
   if (Platform.OS === 'web' && typeof window !== 'undefined' && window.speechSynthesis) {
     try {
       window.speechSynthesis.cancel();
@@ -197,6 +200,11 @@ export function speakTextAloud(text) {
       utterance.rate = 1.0;
       utterance.pitch = 1.03;
       window.speechSynthesis.speak(utterance);
+    } catch (e) { }
+  } else if (Platform.OS !== 'web') {
+    try {
+      Speech.stop();
+      Speech.speak(text, { rate: 1.0, pitch: 1.02 });
     } catch (e) { }
   }
 }
@@ -211,6 +219,32 @@ export function stopSpokenTTS() {
     try {
       window.speechSynthesis.cancel();
     } catch (e) { }
+  } else if (Platform.OS !== 'web') {
+    try {
+      Speech.stop();
+    } catch (e) { }
+  }
+}
+
+async function startNativeLoopingAlarmSound() {
+  try {
+    await Audio.setAudioModeAsync({
+      playsInSilentModeIOS: true,
+      staysActiveInBackground: true,
+      shouldDuckAndroid: false,
+      playThroughEarpieceAndroid: false
+    });
+    if (nativeAlarmSound) {
+      await nativeAlarmSound.unloadAsync().catch(() => {});
+      nativeAlarmSound = null;
+    }
+    const { sound } = await Audio.Sound.createAsync(
+      require('../../assets/alarm_ring.wav'),
+      { shouldPlay: true, isLooping: true, volume: 1.0 }
+    );
+    nativeAlarmSound = sound;
+  } catch (err) {
+    console.warn('Native alarm sound playback error:', err?.message);
   }
 }
 
@@ -225,6 +259,20 @@ export function startAlarmRinging(reminder = null, userName = '', defaultTone = 
     alarmInterval = setInterval(() => {
       playVoiceNoteUrl(reminder.audio_url);
     }, 4500);
+    return;
+  }
+
+  if (Platform.OS !== 'web') {
+    startNativeLoopingAlarmSound();
+    if (reminder && reminder.tts_enabled !== 0) {
+      speakReminderTTS(reminder.title, userName);
+    }
+    alarmInterval = setInterval(() => {
+      escalationStep += 1;
+      if (reminder && reminder.tts_enabled !== 0 && escalationStep % 3 === 0) {
+        speakReminderTTS(reminder.title, userName);
+      }
+    }, 3000);
     return;
   }
 
@@ -246,6 +294,13 @@ export function stopAlarmRinging() {
   if (alarmInterval) {
     clearInterval(alarmInterval);
     alarmInterval = null;
+  }
+  if (nativeAlarmSound) {
+    const s = nativeAlarmSound;
+    nativeAlarmSound = null;
+    s.stopAsync()
+      .then(() => s.unloadAsync())
+      .catch(() => {});
   }
   escalationStep = 0;
   stopSpokenTTS();

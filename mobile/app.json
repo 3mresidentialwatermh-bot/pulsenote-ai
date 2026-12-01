@@ -2,7 +2,7 @@
   "expo": {
     "name": "PulseNote AI",
     "slug": "pulsenote-ai",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -15,9 +15,17 @@
     },
     "android": {
       "package": "com.pulsenote.ai",
+      "versionCode": 2,
       "permissions": [
         "RECORD_AUDIO",
-        "VIBRATE"
+        "VIBRATE",
+        "POST_NOTIFICATIONS",
+        "SCHEDULE_EXACT_ALARM",
+        "USE_EXACT_ALARM",
+        "RECEIVE_BOOT_COMPLETED",
+        "WAKE_LOCK",
+        "USE_FULL_SCREEN_INTENT",
+        "com.android.alarm.permission.SET_ALARM"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#1E1B4B",
@@ -26,6 +34,20 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       }
     },
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#4F46E5",
+          "sounds": [
+            "./assets/alarm_ring.wav"
+          ],
+          "defaultChannel": "pulsenote-hardware-alarm-v1"
+        }
+      ],
+      "./plugins/withAndroidAlarmPermissions.js"
+    ],
     "web": {
       "favicon": "./assets/favicon.png",
       "name": "PulseNote AI Reminder",

@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { Vibration, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
 import { apiRequest, API_BASE_URL } from '../config/api';
 import { useAuth } from './AuthContext';
 import {
@@ -10,6 +11,11 @@ import {
   stopBackgroundKeepAliveLoop
 } from '../utils/sound';
 import { parseReminderLocally, getLocalRepeatRuleMeta } from '../utils/localParser';
+import {
+  initializeNativeAndroidAlarms,
+  syncAllNativeAndroidAlarms,
+  openAndroidAlarmSettings
+} from '../utils/nativeAlarmEngine';
 
 const ReminderContext = createContext(null);
 
@@ -39,6 +45,7 @@ export function ReminderProvider({ children }) {
   const [focusDefaultMinutes, setFocusDefaultMinutes] = useState(25);
   const [pushStatus, setPushStatus] = useState('checking'); // 'checking' | 'enabled' | 'prompt' | 'denied' | 'unsupported'
   const [keepAliveArmed, setKeepAliveArmed] = useState(false);
+  const [nativeAlarmsArmedCount, setNativeAlarmsArmedCount] = useState(0);
   const [loading, setLoading] = useState(false);
 
   const armScreenOffKeepAlive = useCallback(() => {
@@ -203,11 +210,61 @@ export function ReminderProvider({ children }) {
     }
   }, [token, fetchReminders, fetchLogs]);
 
-  // Sync reminders list into the Service Worker + keep Screen-Off Audio Keep-Alive Engine armed whenever pending alarms exist
+  // Initialize Native Android Hardware AlarmManager channels & Lock-Screen Notification Action Listeners
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    initializeNativeAndroidAlarms().then(({ granted, scheduledCount }) => {
+      if (granted) setPushStatus('enabled');
+      setNativeAlarmsArmedCount(scheduledCount || 0);
+    });
+
+    const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+      const data = notification?.request?.content?.data || {};
+      if (data.reminderId) {
+        const match = reminders.find((r) => r.id === data.reminderId);
+        if (match && !activeAlarm) {
+          triggerAlarmNow(match);
+        }
+      }
+    });
+
+    const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const actionId = response?.actionIdentifier;
+      const data = response?.notification?.request?.content?.data || {};
+      if (!data.reminderId) return;
+
+      if (actionId === 'COMPLETE_TASK') {
+        handleReminderAction(data.reminderId, 'complete');
+      } else if (actionId === 'SNOOZE_10M') {
+        handleReminderAction(data.reminderId, 'snooze', 10);
+      } else {
+        const match = reminders.find((r) => r.id === data.reminderId);
+        if (match) {
+          triggerAlarmNow(match);
+        }
+      }
+    });
+
+    return () => {
+      receivedSub.remove();
+      responseSub.remove();
+    };
+  }, [reminders, activeAlarm]);
+
+  // Sync reminders list into Android Hardware AlarmManager (native) OR Service Worker + Keep-Alive (web)
   useEffect(() => {
     const pending = reminders.filter(
       (r) => r.status === 'pending' || r.status === 'snoozed'
     );
+
+    if (Platform.OS !== 'web') {
+      syncAllNativeAndroidAlarms(reminders)
+        .then((count) => setNativeAlarmsArmedCount(count))
+        .catch(() => {});
+      return;
+    }
+
     if (pending.length > 0) {
       const ok = startBackgroundKeepAliveLoop(pending.length, pending[0]?.title || '');
       if (ok) setKeepAliveArmed(true);
@@ -950,6 +1007,8 @@ export function ReminderProvider({ children }) {
         registerBackgroundPush,
         keepAliveArmed,
         armScreenOffKeepAlive,
+        nativeAlarmsArmedCount,
+        openAndroidAlarmSettings,
         loading,
         fetchReminders,
         fetchLogs,
