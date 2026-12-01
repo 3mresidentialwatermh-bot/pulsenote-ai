@@ -46,7 +46,8 @@
           "defaultChannel": "pulsenote-hardware-alarm-v1"
         }
       ],
-      "./plugins/withAndroidAlarmPermissions.js"
+      "./plugins/withAndroidAlarmPermissions.js",
+      "expo-audio"
     ],
     "web": {
       "favicon": "./assets/favicon.png",

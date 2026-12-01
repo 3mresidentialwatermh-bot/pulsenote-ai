@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { Audio } from 'expo-av';
+import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import * as Speech from 'expo-speech';
 import { API_BASE_URL } from '../config/api';
 
@@ -228,21 +228,22 @@ export function stopSpokenTTS() {
 
 async function startNativeLoopingAlarmSound() {
   try {
-    await Audio.setAudioModeAsync({
-      playsInSilentModeIOS: true,
-      staysActiveInBackground: true,
-      shouldDuckAndroid: false,
-      playThroughEarpieceAndroid: false
+    await setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: true
     });
     if (nativeAlarmSound) {
-      await nativeAlarmSound.unloadAsync().catch(() => {});
+      try {
+        nativeAlarmSound.pause();
+        nativeAlarmSound.remove();
+      } catch (e) {}
       nativeAlarmSound = null;
     }
-    const { sound } = await Audio.Sound.createAsync(
-      require('../../assets/alarm_ring.wav'),
-      { shouldPlay: true, isLooping: true, volume: 1.0 }
-    );
-    nativeAlarmSound = sound;
+    const player = createAudioPlayer(require('../../assets/alarm_ring.wav'));
+    player.loop = true;
+    player.volume = 1.0;
+    player.play();
+    nativeAlarmSound = player;
   } catch (err) {
     console.warn('Native alarm sound playback error:', err?.message);
   }
@@ -296,11 +297,12 @@ export function stopAlarmRinging() {
     alarmInterval = null;
   }
   if (nativeAlarmSound) {
-    const s = nativeAlarmSound;
+    const p = nativeAlarmSound;
     nativeAlarmSound = null;
-    s.stopAsync()
-      .then(() => s.unloadAsync())
-      .catch(() => {});
+    try {
+      p.pause();
+      p.remove();
+    } catch (e) {}
   }
   escalationStep = 0;
   stopSpokenTTS();
@@ -338,19 +340,26 @@ export async function playVoiceNoteUrl(audioUrl, onFinish) {
       return;
     }
 
-    const { sound } = await Audio.Sound.createAsync(
-      { uri: fullUrl },
-      { shouldPlay: true }
-    );
-    currentVoiceSound = sound;
-
-    sound.setOnPlaybackStatusUpdate((status) => {
-      if (status.didJustFinish) {
-        sound.unloadAsync();
+    const player = createAudioPlayer({ uri: fullUrl });
+    currentVoiceSound = {
+      unloadAsync: async () => {
+        try {
+          player.pause();
+          player.remove();
+        } catch (e) {}
+      }
+    };
+    const sub = player.addListener('playbackStatusUpdate', (status) => {
+      if (status && status.didJustFinish) {
+        try {
+          sub.remove();
+          player.remove();
+        } catch (e) {}
         currentVoiceSound = null;
         if (onFinish) onFinish();
       }
     });
+    player.play();
   } catch (err) {
     console.warn('Voice note playback error:', err);
     if (onFinish) onFinish();

@@ -1,7 +1,10 @@
 const {
   withAndroidManifest,
-  withAppBuildGradle
+  withAppBuildGradle,
+  withDangerousMod
 } = require('@expo/config-plugins');
+const fs = require('fs');
+const path = require('path');
 
 const REQUIRED_PERMISSIONS = [
   'android.permission.USE_EXACT_ALARM',
@@ -70,6 +73,26 @@ function withAndroidAlarmPermissions(config) {
     }
     return cfg;
   });
+
+  // 3. Add R8/ProGuard keep rules for Expo modules so release minification never drops optional interfaces
+  config = withDangerousMod(config, [
+    'android',
+    async (cfg) => {
+      const proguardPath = path.join(
+        cfg.modRequest.platformProjectRoot,
+        'app',
+        'proguard-rules.pro'
+      );
+      if (fs.existsSync(proguardPath)) {
+        const existingRules = fs.readFileSync(proguardPath, 'utf8');
+        const extraRules = '\n# PulseNote AI Expo Modules R8 Keep Rules\n-dontwarn expo.modules.**\n-keep class expo.modules.** { *; }\n';
+        if (!existingRules.includes('PulseNote AI Expo Modules R8 Keep Rules')) {
+          fs.writeFileSync(proguardPath, existingRules + extraRules, 'utf8');
+        }
+      }
+      return cfg;
+    }
+  ]);
 
   return config;
 }

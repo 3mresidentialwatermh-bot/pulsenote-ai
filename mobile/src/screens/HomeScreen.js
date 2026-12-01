@@ -12,7 +12,12 @@ import {
   Modal
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Audio } from 'expo-av';
+import {
+  useAudioRecorder,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync
+} from 'expo-audio';
 import { useAuth } from '../context/AuthContext';
 import { useReminders } from '../context/ReminderContext';
 import {
@@ -294,6 +299,7 @@ export default function HomeScreen({ onNavigateTab }) {
   const [recordedFileUri, setRecordedFileUri] = useState(null);
   const [playingId, setPlayingId] = useState(null);
 
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recordingTimerRef = useRef(null);
   const nativeRecordingRef = useRef(null);
   const mediaRecorderRef = useRef(null);
@@ -423,16 +429,15 @@ export default function HomeScreen({ onNavigateTab }) {
       return;
     } else {
       try {
-        const perm = await Audio.requestPermissionsAsync();
-        if (perm.status === 'granted') {
-          await Audio.setAudioModeAsync({
-            allowsRecordingIOS: true,
-            playsInSilentModeIOS: true
+        const perm = await requestRecordingPermissionsAsync();
+        if (perm.granted) {
+          await setAudioModeAsync({
+            allowsRecording: true,
+            playsInSilentMode: true
           });
-          const { recording } = await Audio.Recording.createAsync(
-            Audio.RecordingOptionsPresets.HIGH_QUALITY
-          );
-          nativeRecordingRef.current = recording;
+          await audioRecorder.prepareToRecordAsync();
+          audioRecorder.record();
+          nativeRecordingRef.current = audioRecorder;
           setIsRecording(true);
           recordingTimerRef.current = setInterval(() => {
             setRecordingSeconds((s) => s + 1);
@@ -532,8 +537,8 @@ export default function HomeScreen({ onNavigateTab }) {
 
     if (nativeRecordingRef.current) {
       try {
-        await nativeRecordingRef.current.stopAndUnloadAsync();
-        const uri = nativeRecordingRef.current.getURI();
+        await nativeRecordingRef.current.stop();
+        const uri = nativeRecordingRef.current.uri;
         setRecordedFileUri(uri);
       } catch (e) {}
       nativeRecordingRef.current = null;
