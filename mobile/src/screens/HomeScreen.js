@@ -251,6 +251,10 @@ export default function HomeScreen({ onNavigateTab }) {
 
   const [inputMode, setInputMode] = useState('text'); // 'text' | 'voice' | 'photo'
   const [rawText, setRawText] = useState('');
+  const [manualTimeText, setManualTimeText] = useState(''); // Optional exact "HH:MM" override
+  const [manualAmPm, setManualAmPm] = useState('PM'); // 'AM' | 'PM' | '24H'
+  const [manualDayMode, setManualDayMode] = useState('today'); // 'today' | 'tomorrow'
+  const [manualQuickOffsetMins, setManualQuickOffsetMins] = useState(null);
   const [selectedRepeat, setSelectedRepeat] = useState('auto');
   const [multiTimeSlots, setMultiTimeSlots] = useState([]);
   const [customSlotInput, setCustomSlotInput] = useState('');
@@ -685,6 +689,29 @@ export default function HomeScreen({ onNavigateTab }) {
     }
   }
 
+  function resolveManualOverrideIso() {
+    if (manualQuickOffsetMins) {
+      return new Date(Date.now() + manualQuickOffsetMins * 60 * 1000).toISOString();
+    }
+    const cleaned = manualTimeText.trim().replace('.', ':');
+    const m = cleaned.match(/^(\d{1,2}):([0-5]\d)$/);
+    if (!m) return undefined;
+    let h = parseInt(m[1], 10);
+    const mins = parseInt(m[2], 10);
+    if (manualAmPm === 'PM' && h >= 1 && h < 12) h += 12;
+    else if (manualAmPm === 'AM' && h === 12) h = 0;
+    if (h > 23) return undefined;
+    const now = new Date();
+    const d = new Date(now);
+    d.setHours(h, mins, 0, 0);
+    if (manualDayMode === 'tomorrow') {
+      d.setDate(now.getDate() + 1);
+    } else if (d.getTime() <= now.getTime()) {
+      d.setDate(d.getDate() + 1);
+    }
+    return d.toISOString();
+  }
+
   async function handleSaveReminder() {
     setBannerError('');
     setBannerSuccess('');
@@ -757,8 +784,11 @@ export default function HomeScreen({ onNavigateTab }) {
           ? latestBase64 || recordedAudioBase64 || generateSampleWavDataUri()
           : null;
 
+      const manualOverrideIso = resolveManualOverrideIso();
+
       const result = await createReminder({
         rawInput: textToParse,
+        scheduledAt: manualOverrideIso,
         multiTimes: multiTimeSlots.length > 0 ? multiTimeSlots : undefined,
         repeatRule: selectedRepeat === 'auto' ? undefined : selectedRepeat,
         category: selectedCategory === 'auto' ? undefined : selectedCategory,
@@ -779,6 +809,9 @@ export default function HomeScreen({ onNavigateTab }) {
       });
 
       setRawText('');
+      setManualTimeText('');
+      setManualQuickOffsetMins(null);
+      setManualDayMode('today');
       setSelectedRepeat('auto');
       setMultiTimeSlots([]);
       setCustomSlotInput('');
@@ -1351,12 +1384,185 @@ export default function HomeScreen({ onNavigateTab }) {
           placeholder={
             inputMode === 'voice'
               ? 'Voice transcript / note (e.g., "Remind me to drink water every 3 hours")...'
-              : 'Type a message (e.g., "Remind me to drink water every 3 hours" or "Call client +18005550199 in 30 seconds")...'
+              : 'Type a message (e.g., "Take medicine at 7:30 PM" or "Call client in 1 hour")...'
           }
           placeholderTextColor="#64748B"
           value={rawText}
           onChangeText={setRawText}
         />
+
+        {/* Exact Manual Time Picker / Override (Optional — overrides AI parser whenever filled!) */}
+        <View
+          style={{
+            backgroundColor: '#0F172A',
+            borderRadius: 12,
+            padding: 10,
+            borderWidth: 1,
+            borderColor:
+              manualTimeText.trim() || manualQuickOffsetMins
+                ? '#38BDF8'
+                : '#334155',
+            marginBottom: 12,
+            gap: 8
+          }}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 6
+            }}
+          >
+            <Text
+              style={{
+                color: '#7DD3FC',
+                fontSize: 11,
+                fontWeight: '800',
+                letterSpacing: 0.5
+              }}
+            >
+              ⏰ EXACT TIME OVERRIDE (OPTIONAL — GUARANTEES EXACT MINUTE):
+            </Text>
+            {(manualTimeText.trim() || manualQuickOffsetMins) && (
+              <TouchableOpacity
+                onPress={() => {
+                  setManualTimeText('');
+                  setManualQuickOffsetMins(null);
+                }}
+              >
+                <Text style={{ color: '#FCA5A5', fontSize: 11, fontWeight: '700' }}>
+                  ✕ Reset to AI Auto
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 6
+            }}
+          >
+            <TextInput
+              style={[
+                styles.advInput,
+                { width: 92, paddingVertical: 6, textAlign: 'center', fontWeight: '700' }
+              ]}
+              placeholder="HH:MM"
+              placeholderTextColor="#64748B"
+              value={manualTimeText}
+              onChangeText={(t) => {
+                setManualTimeText(t);
+                setManualQuickOffsetMins(null);
+              }}
+            />
+
+            {['AM', 'PM', '24H'].map((mode) => (
+              <TouchableOpacity
+                key={mode}
+                style={[
+                  styles.presetChip,
+                  manualAmPm === mode &&
+                    manualTimeText.trim() && {
+                      backgroundColor: '#0284C7',
+                      borderColor: '#38BDF8'
+                    }
+                ]}
+                onPress={() => {
+                  setManualAmPm(mode);
+                  setManualQuickOffsetMins(null);
+                }}
+              >
+                <Text
+                  style={[
+                    styles.presetChipText,
+                    manualAmPm === mode && { color: '#FFFFFF', fontWeight: '800' }
+                  ]}
+                >
+                  {mode}
+                </Text>
+              </TouchableOpacity>
+            ))}
+
+            {['today', 'tomorrow'].map((dMode) => (
+              <TouchableOpacity
+                key={dMode}
+                style={[
+                  styles.presetChip,
+                  manualDayMode === dMode &&
+                    manualTimeText.trim() && {
+                      backgroundColor: '#4F46E5',
+                      borderColor: '#818CF8'
+                    }
+                ]}
+                onPress={() => {
+                  setManualDayMode(dMode);
+                  setManualQuickOffsetMins(null);
+                }}
+              >
+                <Text
+                  style={[
+                    styles.presetChipText,
+                    manualDayMode === dMode && { color: '#FFFFFF', fontWeight: '700' }
+                  ]}
+                >
+                  {dMode === 'today' ? 'Today' : 'Tomorrow'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {[
+              { label: '+5 min', mins: 5 },
+              { label: '+15 min', mins: 15 },
+              { label: '+30 min', mins: 30 },
+              { label: '+1 hour', mins: 60 },
+              { label: '+2 hours', mins: 120 }
+            ].map((q) => {
+              const active = manualQuickOffsetMins === q.mins;
+              return (
+                <TouchableOpacity
+                  key={q.mins}
+                  style={[
+                    styles.presetChip,
+                    active && { backgroundColor: '#059669', borderColor: '#34D399' }
+                  ]}
+                  onPress={() => {
+                    setManualQuickOffsetMins(active ? null : q.mins);
+                    setManualTimeText('');
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.presetChipText,
+                      active && { color: '#FFFFFF', fontWeight: '800' }
+                    ]}
+                  >
+                    {q.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {resolveManualOverrideIso() && (
+            <Text style={{ color: '#34D399', fontSize: 12, fontWeight: '700' }}>
+              ✓ Locked Exact Trigger:{' '}
+              {new Date(resolveManualOverrideIso()).toLocaleString([], {
+                weekday: 'short',
+                month: 'short',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit'
+              })}
+            </Text>
+          )}
+        </View>
 
         {/* Quick-fill NLP chips */}
         <View style={styles.presetsSection}>

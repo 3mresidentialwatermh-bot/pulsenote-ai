@@ -1,7 +1,7 @@
 /**
  * On-device AI Natural Language Parser for Offline-First Mobile Operation.
- * Extracts title, scheduledAt, priority, category, repeatRule, actionLink, locationTrigger, and requireProof
- * directly on the phone even when the cloud backend / tunnel is offline.
+ * Accurately extracts title, scheduledAt, multiTimes, priority, category, repeatRule,
+ * actionLink, locationTrigger, and requireProof directly on the phone.
  */
 export function getLocalRepeatRuleMeta(repeatRule) {
   if (!repeatRule || repeatRule === 'none') {
@@ -53,80 +53,224 @@ function normalizeSpokenNumbers(text) {
     one: '1', a: '1', an: '1',
     two: '2', three: '3', four: '4', five: '5',
     six: '6', seven: '7', eight: '8', nine: '9', ten: '10',
-    eleven: '11', twelve: '12', fifteen: '15', twenty: '20',
+    eleven: '11', twelve: '12', thirteen: '13', fourteen: '14',
+    fifteen: '15', twenty: '20', twentyfive: '25', 'twenty-five': '25',
     thirty: '30', forty: '40', 'forty-five': '45', fifty: '50', sixty: '60'
   };
 
   let normalized = text
-    // 1. Convert dot-separated times like "7.30" or "7.30 pm" into "7:30"
-    .replace(/\b(\d{1,2})\.(\d{2})\b/g, '$1:$2')
+    // 0. Normalize dotted a.m. / p.m. -> am / pm, and o'clock -> ''
+    .replace(/\ba\.?\s*m\.?(?=\b|\s|$|[.,!?])/gi, 'am')
+    .replace(/\bp\.?\s*m\.?(?=\b|\s|$|[.,!?])/gi, 'pm')
+    .replace(/\bo['’]?clock\b/gi, '')
+    // 0b. Normalize "half an hour" / "half hour" / "quarter hour"
+    .replace(/\bhalf\s+(?:an?\s+)?hour\b/gi, '30 minutes')
+    .replace(/\bquarter\s+(?:of\s+)?(?:an?\s+)?hour\b/gi, '15 minutes')
+    // 0c. Normalize "1.5 hours" -> "90 minutes", "2.5 hours" -> "150 minutes"
+    .replace(/\b(\d+)\.5\s*(h|hr|hrs|hour|hours)\b/gi, (_, h) => `${parseInt(h, 10) * 60 + 30} minutes`)
+    // 1. Convert dot-separated clock times like "7.30" or "7.30 pm" into "7:30" (only valid minutes 00-59)
+    .replace(/\b(\d{1,2})\.([0-5]\d)\b/g, '$1:$2')
     // 2. Convert space-separated spoken clock times like "at 7 30" or "by 7 30" into "at 7:30"
-    .replace(/\b(at|by|for|around|alarm)\s+(\d{1,2})\s+([0-5]\d)\b/gi, '$1 $2:$3')
+    .replace(/\b(at|by|for|around|alarm|sharp)\s+(\d{1,2})\s+([0-5]\d)\b/gi, '$1 $2:$3')
     // 3. Convert spoken "seven thirty" into "7:30"
     .replace(
       /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(fifteen|twenty|thirty|forty|forty-five|fifty)\b/gi,
       (_, h, m) => `${wordToNum[h.toLowerCase()]}:${wordToNum[m.toLowerCase()]}`
     );
 
-  // 4. Convert spoken numbers before time units ("three hours" -> "3 hours")
+  // 4. Convert spoken numbers before time units ("one hour" -> "1 hour", "three hours" -> "3 hours")
   return normalized.replace(
-    /\b(forty-five|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty)\b(?=\s+(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|am|pm|o'clock)\b)/gi,
+    /\b(forty-five|twenty-five|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|twenty|thirty|forty|fifty|sixty|an|a)\b(?=\s+(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|am|pm|baje)\b)/gi,
     (m) => wordToNum[m.toLowerCase()] || m
   );
 }
 
-function parseExplicitClockTime(text, referenceDate) {
-  const clockRegex = /\b(tomorrow\s+)?(?:(?:at|by|for|around|alarm)\s+)?(\d{1,2})(?::([0-5]\d))?(?:\s*(am|pm))?\b/i;
-  // Require either a colon (e.g. "7:30"), an am/pm suffix (e.g. "7 pm"), or a time preposition ("at 7", "by 7")
-  const strictClockRegex = /\b(tomorrow\s+)?(?:(?:(?:at|by|for|around)\s+)(\d{1,2})(?::([0-5]\d))?(?:\s*(am|pm))?|(\d{1,2}):([0-5]\d)(?:\s*(am|pm))?|(\d{1,2})(?::([0-5]\d))?\s*(am|pm))\b/i;
-  const m = text.match(strictClockRegex);
-  if (!m) return null;
+function detectDayOffset(text, referenceDate) {
+  if (/\bday\s+after\s+tomorrow\b/i.test(text)) {
+    return { dayOffset: 2, matchedDay: 'day after tomorrow' };
+  }
+  if (/\btomorrow\b/i.test(text)) {
+    return { dayOffset: 1, matchedDay: 'tomorrow' };
+  }
+  if (/\btoday\b|\btonight\b/i.test(text)) {
+    return { dayOffset: 0, matchedDay: /\btonight\b/i.test(text) ? 'tonight' : 'today' };
+  }
+  const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const wdMatch = text.match(/\b(?:on\s+|next\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i);
+  if (wdMatch) {
+    const targetDay = weekdays.indexOf(wdMatch[1].toLowerCase());
+    const currentDay = referenceDate.getDay();
+    let diff = targetDay - currentDay;
+    if (diff <= 0) diff += 7;
+    return { dayOffset: diff, matchedDay: wdMatch[0] };
+  }
+  return { dayOffset: null, matchedDay: '' };
+}
 
-  const isTomorrow = !!m[1];
-  const hoursRaw = m[2] || m[5] || m[8];
-  const minsRaw = m[3] || m[6] || m[9] || '0';
-  const meridiemRaw = m[4] || m[7] || m[10] || null;
+function detectPeriodHint(text) {
+  if (/\b(morning|subah)\b/i.test(text)) return 'morning';
+  if (/\b(afternoon|dopahar)\b/i.test(text)) return 'afternoon';
+  if (/\b(evening|tonight|night|shaam|raat)\b/i.test(text)) return 'evening';
+  if (/\bnoon\b/i.test(text)) return 'noon';
+  if (/\bmidnight\b/i.test(text)) return 'midnight';
+  return null;
+}
+
+function parseRelativeDuration(text, referenceDate) {
+  // 1. Compound duration: "in 1 hour 30 minutes" or "after 2 hours and 15 mins"
+  const compoundMatch = text.match(
+    /\b(?:in|after)\s+(\d+)\s*(?:h|hr|hrs|hour|hours)\s*(?:and\s+)?(\d+)\s*(?:m|min|mins|minute|minutes)\b/i
+  );
+  if (compoundMatch) {
+    const hrs = parseInt(compoundMatch[1], 10);
+    const mins = parseInt(compoundMatch[2], 10);
+    const ms = (hrs * 60 + mins) * 60 * 1000;
+    return {
+      date: new Date(referenceDate.getTime() + ms),
+      matchedText: compoundMatch[0]
+    };
+  }
+
+  // 2. Standard relative duration: "in 1 hour", "in 5 minutes", "after 20 seconds", "in 2 days"
+  const relMatch = text.match(
+    /\b(?:in|after)\s+(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)\b/i
+  );
+  if (relMatch) {
+    const count = parseInt(relMatch[1], 10);
+    const unit = normalizeUnit(relMatch[2]);
+    const meta = getLocalRepeatRuleMeta(`every_${count}_${unit}`);
+    return {
+      date: new Date(referenceDate.getTime() + meta.intervalMs),
+      matchedText: relMatch[0]
+    };
+  }
+
+  // 3. Trailing "X hours after" / "30 minutes later"
+  const trailingMatch = text.match(
+    /\b(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)\s+(?:after|later|from\s+now)\b/i
+  );
+  if (trailingMatch) {
+    const count = parseInt(trailingMatch[1], 10);
+    const unit = normalizeUnit(trailingMatch[2]);
+    const meta = getLocalRepeatRuleMeta(`every_${count}_${unit}`);
+    return {
+      date: new Date(referenceDate.getTime() + meta.intervalMs),
+      matchedText: trailingMatch[0]
+    };
+  }
+
+  return null;
+}
+
+function parseExplicitClockTime(text, referenceDate) {
+  const { dayOffset, matchedDay } = detectDayOffset(text, referenceDate);
+  const periodHint = detectPeriodHint(text);
+
+  // Match:
+  // - "at/by/for/around/sharp 7:30 am/pm" or "at 7" or "7 baje"
+  // - "7:30" or "19:30" or "7:30pm"
+  // - "7 am" / "7pm"
+  const strictClockRegex =
+    /\b(?:(?:at|by|for|around|sharp|alarm)\s+(\d{1,2})(?::([0-5]\d))?(?:\s*(am|pm))?(?!\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|times|ml|mg|kg|km)\b)|(\d{1,2}):([0-5]\d)(?:\s*(am|pm))?|(\d{1,2})(?::([0-5]\d))?\s*(am|pm)|(\d{1,2})(?::([0-5]\d))?\s*baje)\b/i;
+
+  const m = text.match(strictClockRegex);
+
+  // Handle period-only phrases like "tomorrow morning", "tonight", "at noon", "at midnight" with no digits
+  if (!m) {
+    if (periodHint || dayOffset !== null) {
+      const candidate = new Date(referenceDate);
+      if (periodHint === 'morning') candidate.setHours(8, 0, 0, 0);
+      else if (periodHint === 'noon') candidate.setHours(12, 0, 0, 0);
+      else if (periodHint === 'afternoon') candidate.setHours(14, 0, 0, 0);
+      else if (periodHint === 'evening') candidate.setHours(19, 0, 0, 0);
+      else if (periodHint === 'midnight') candidate.setHours(0, 0, 0, 0);
+      else candidate.setHours(9, 0, 0, 0);
+
+      if (dayOffset !== null && dayOffset > 0) {
+        candidate.setDate(candidate.getDate() + dayOffset);
+      } else if (candidate.getTime() <= referenceDate.getTime()) {
+        candidate.setDate(candidate.getDate() + 1);
+      }
+      const label = [matchedDay, periodHint].filter(Boolean).join(' ') || 'scheduled time';
+      return { date: candidate, matchedText: label };
+    }
+    return null;
+  }
+
+  const hoursRaw = m[1] || m[4] || m[7] || m[10];
+  const minsRaw = m[2] || m[5] || m[8] || m[11] || '0';
+  const meridiemRaw = m[3] || m[6] || m[9] || null;
 
   let hours = parseInt(hoursRaw, 10);
   const mins = parseInt(minsRaw, 10);
-  const meridiem = meridiemRaw ? meridiemRaw.toLowerCase() : null;
+  let meridiem = meridiemRaw ? meridiemRaw.toLowerCase() : null;
 
   if (isNaN(hours) || hours > 23) return null;
 
-  const candidate = new Date(referenceDate);
+  // Apply explicit morning / afternoon / evening / night hint when AM/PM was omitted!
+  if (!meridiem && hours <= 12 && periodHint) {
+    if (periodHint === 'morning') {
+      meridiem = 'am';
+    } else if (periodHint === 'afternoon' || periodHint === 'evening' || periodHint === 'noon') {
+      meridiem = 'pm';
+    } else if (periodHint === 'midnight') {
+      meridiem = 'am';
+    }
+  }
+
+  // Case 1: Explicit AM/PM (or inferred from morning/evening/afternoon/night)
   if (meridiem) {
     if (meridiem === 'pm' && hours < 12) hours += 12;
     if (meridiem === 'am' && hours === 12) hours = 0;
-    candidate.setHours(hours, mins, 0, 0);
-    if (isTomorrow || candidate.getTime() <= referenceDate.getTime()) {
-      candidate.setDate(candidate.getDate() + 1);
-    }
-    return { date: candidate, matchedText: m[0] };
-  } else if (hours <= 12) {
-    const amDate = new Date(referenceDate);
-    amDate.setHours(hours === 12 ? 0 : hours, mins, 0, 0);
-    if (amDate.getTime() <= referenceDate.getTime()) {
-      amDate.setDate(amDate.getDate() + 1);
-    }
 
-    const pmDate = new Date(referenceDate);
-    pmDate.setHours(hours === 12 ? 12 : hours + 12, mins, 0, 0);
-    if (pmDate.getTime() <= referenceDate.getTime()) {
-      pmDate.setDate(pmDate.getDate() + 1);
-    }
-
-    const chosen = amDate.getTime() < pmDate.getTime() ? amDate : pmDate;
-    if (isTomorrow) {
-      chosen.setDate(chosen.getDate() + 1);
-    }
-    return { date: chosen, matchedText: m[0] };
-  } else {
+    const candidate = new Date(referenceDate);
     candidate.setHours(hours, mins, 0, 0);
-    if (isTomorrow || candidate.getTime() <= referenceDate.getTime()) {
+    if (dayOffset !== null && dayOffset > 0) {
+      candidate.setDate(referenceDate.getDate() + dayOffset);
+    } else if (candidate.getTime() <= referenceDate.getTime()) {
       candidate.setDate(candidate.getDate() + 1);
     }
     return { date: candidate, matchedText: m[0] };
   }
+
+  // Case 2: 24-hour clock time (13:00 - 23:59 or 00:xx)
+  if (hours >= 13 || hours === 0) {
+    const candidate = new Date(referenceDate);
+    candidate.setHours(hours, mins, 0, 0);
+    if (dayOffset !== null && dayOffset > 0) {
+      candidate.setDate(referenceDate.getDate() + dayOffset);
+    } else if (candidate.getTime() <= referenceDate.getTime()) {
+      candidate.setDate(candidate.getDate() + 1);
+    }
+    return { date: candidate, matchedText: m[0] };
+  }
+
+  // Case 3: Bare 12-hour clock time without AM/PM and without morning/evening (e.g. "at 7:30" or "tomorrow at 9")
+  if (dayOffset !== null && dayOffset > 0) {
+    // User explicitly said "tomorrow at 9" -> set directly on target day (avoid double-shifting!)
+    const candidate = new Date(referenceDate);
+    candidate.setDate(referenceDate.getDate() + dayOffset);
+    // Reasonable default for bare tomorrow hours: 1..5 -> PM (afternoon), 6..12 -> AM (morning) unless evening hint
+    const resolvedHour = hours >= 1 && hours <= 5 ? hours + 12 : hours;
+    candidate.setHours(resolvedHour, mins, 0, 0);
+    return { date: candidate, matchedText: m[0] };
+  }
+
+  // Otherwise pick whichever upcoming occurrence (AM or PM) comes soonest within the next 12 hours
+  const amDate = new Date(referenceDate);
+  amDate.setHours(hours === 12 ? 0 : hours, mins, 0, 0);
+  if (amDate.getTime() <= referenceDate.getTime()) {
+    amDate.setDate(amDate.getDate() + 1);
+  }
+
+  const pmDate = new Date(referenceDate);
+  pmDate.setHours(hours === 12 ? 12 : hours + 12, mins, 0, 0);
+  if (pmDate.getTime() <= referenceDate.getTime()) {
+    pmDate.setDate(pmDate.getDate() + 1);
+  }
+
+  const chosen = amDate.getTime() < pmDate.getTime() ? amDate : pmDate;
+  return { date: chosen, matchedText: m[0] };
 }
 
 function parseMultiTimesSchedule(text, referenceDate) {
@@ -303,12 +447,10 @@ export function parseReminderLocally(rawText, referenceDate = new Date()) {
   // 1. Check multi-time schedule ("3 times a day", "at 9 AM, 2 PM and 8 PM")
   const multiSchedule = parseMultiTimesSchedule(inputWithoutRepeat, referenceDate);
 
-  // 2. Check relative "in X sec/min/hours" or "after X minutes" or "X hours after"
-  const relMatch = inputWithoutRepeat.match(
-    /\b(?:in|after|for)\s+(\d+)\s*(s|sec|secs|seconds|m|min|mins|minutes|h|hr|hrs|hours|d|day|days)\b/i
-  );
+  // 2. Check relative duration ("in 1 hour", "in 1 hour 30 minutes", "in half an hour", "after 15 minutes")
+  const relDuration = parseRelativeDuration(inputWithoutRepeat, referenceDate);
 
-  // 3. Check explicit clock time like "tomorrow at 10:30 AM", "at 5 PM", "by 7.30", "at 7:30"
+  // 3. Check explicit clock time ("tomorrow morning at 7", "at 5 p.m.", "by 7.30", "at 7 in the evening")
   const explicitClock = parseExplicitClockTime(inputWithoutRepeat, referenceDate);
 
   if (multiSchedule) {
@@ -320,24 +462,17 @@ export function parseReminderLocally(rawText, referenceDate = new Date()) {
       cleanedTitle = cleanedTitle.replace(phrase, ' ');
     }
     cleanedTitle = cleanedTitle.replace(/\b(at|and|on|by)\b/gi, ' ').trim();
-  } else if (relMatch) {
-    const count = parseInt(relMatch[1], 10);
-    const unit = normalizeUnit(relMatch[2]);
-    const meta = getLocalRepeatRuleMeta(`every_${count}_${unit}`);
-    scheduledDate = new Date(referenceDate.getTime() + meta.intervalMs);
-    parsedTimeText = relMatch[0];
-    cleanedTitle = inputWithoutRepeat.replace(relMatch[0], '').trim();
-  } else if (afterMatch) {
-    const count = parseInt(afterMatch[1], 10);
-    const unit = normalizeUnit(afterMatch[2]);
-    const meta = getLocalRepeatRuleMeta(`every_${count}_${unit}`);
-    scheduledDate = new Date(referenceDate.getTime() + meta.intervalMs);
-    parsedTimeText = afterMatch[0];
-    cleanedTitle = inputWithoutRepeat.replace(afterMatch[0], '').trim();
+  } else if (relDuration) {
+    scheduledDate = relDuration.date;
+    parsedTimeText = relDuration.matchedText;
+    cleanedTitle = inputWithoutRepeat.replace(relDuration.matchedText, ' ').trim();
   } else if (explicitClock) {
     scheduledDate = explicitClock.date;
     parsedTimeText = explicitClock.matchedText;
-    cleanedTitle = inputWithoutRepeat.replace(explicitClock.matchedText, '').trim();
+    cleanedTitle = inputWithoutRepeat
+      .replace(explicitClock.matchedText, ' ')
+      .replace(/\b(tomorrow|today|tonight|day\s+after\s+tomorrow|in\s+the\s+morning|in\s+the\s+evening|in\s+the\s+afternoon|at\s+night)\b/gi, ' ')
+      .trim();
   } else if (repeatMeta.isRecurring) {
     scheduledDate = new Date(referenceDate.getTime() + repeatMeta.intervalMs);
     parsedTimeText = `${repeatMeta.label} (next in ${repeatMeta.label.replace(/^Every\s+/i, '')})`;

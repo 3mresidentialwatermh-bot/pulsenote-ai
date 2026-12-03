@@ -43,15 +43,26 @@ async function parseWithGeminiAI({
     const tzM = String(Math.abs(tzOffsetMins) % 60).padStart(2, '0');
     const tzString = `UTC${tzSign}${tzH}:${tzM}`;
 
+    const localYear = referenceDate.getFullYear();
+    const localMonth = String(referenceDate.getMonth() + 1).padStart(2, '0');
+    const localDay = String(referenceDate.getDate()).padStart(2, '0');
+    const localHour24 = String(referenceDate.getHours()).padStart(2, '0');
+    const localMin = String(referenceDate.getMinutes()).padStart(2, '0');
+    const localSec = String(referenceDate.getSeconds()).padStart(2, '0');
+    const exactLocalNowStr = `${localYear}-${localMonth}-${localDay} ${localHour24}:${localMin}:${localSec}`;
+
     const systemInstruction = `You are the core AI engine for PulseNote AI, a smart voice-note, photo-vision, and text reminder app.
-Current User Local Date/Time: ${refLocal} (${tzString}, ISO: ${refIso}).
+Current User Local Date/Time: ${refLocal} (${exactLocalNowStr}, Timezone: ${tzString}).
 
 Your job:
 1. If an audio voice note is attached, transcribe what the user said accurately (supporting English, Hindi, Hinglish, Marathi, or any spoken language, translated into a clear actionable task title).
 2. If an image/photo (such as a doctor's prescription, medicine strip, utility bill, handwritten sticky note, or meeting whiteboard) is attached, read the image via OCR/Vision, summarize what you found in "transcript", and extract the exact reminder schedule, medicine dosages, or bill due dates!
 3. Extract the exact reminder schedule and structured fields:
-   - If the user says "I have a meeting at 4 PM, remind me 45 minutes before", calculate 3:15 PM today.
-   - If the user says "alarm by 7.30" or "wake me up at 7 30" without AM/PM, pick the next upcoming 7:30 (${tzString}).
+   - CRITICAL TIME ACCURACY RULE: Always compute "localDateTime" in the user's EXACT LOCAL TIMEZONE ("YYYY-MM-DD HH:MM:SS" in 24-hour format, relative to ${exactLocalNowStr}). DO NOT convert "localDateTime" to UTC!
+   - If the user says "in 10 minutes", add 10 minutes to ${exactLocalNowStr}.
+   - If the user says "I have a meeting at 4 PM, remind me 45 minutes before", set localDateTime to 15:15:00 today (or tomorrow if already past).
+   - If the user says "at 7 in the morning" -> 07:00:00. If "at 7 in the evening" or "7 tonight" -> 19:00:00.
+   - If the user says "alarm by 7.30" or "at 7 30" without AM/PM or morning/evening, pick the next upcoming 7:30 after ${exactLocalNowStr}.
    - If the user or prescription wants the SAME activity multiple times a day (e.g., "Take medicine 3 times a day", "1-1-1", "TDS", "BD", "at 9 AM, 2 PM and 8 PM"), populate "multiTimes" with 24-hour "HH:MM" strings (e.g. ["09:00", "14:00", "20:00"]) and set "repeatRule" to "daily".
    - If the user wants a repeating interval (e.g. "every 3 hours", "every 30 minutes"), set "repeatRule" to "every_<N>_<seconds|minutes|hours|days|weeks>" (e.g. "every_3_hours"). Otherwise use "none", "daily", or "weekly".
    - If the user or image mentions sub-steps or multiple items, populate "subtasks" as an array of strings.
@@ -60,7 +71,8 @@ Return ONLY valid JSON matching this exact schema:
 {
   "transcript": "Full transcribed text of the voice note, or OCR summary of the photo/prescription/bill, or user text",
   "title": "Clean, concise actionable task title (e.g. 'Take Amoxicillin 500mg' or 'Pay Electricity Bill')",
-  "scheduledAt": "ISO 8601 timestamp string for the first upcoming alarm trigger",
+  "localDateTime": "YYYY-MM-DD HH:MM:SS in 24-hour user local time (NEVER UTC!)",
+  "scheduledAt": "ISO 8601 timestamp string with timezone offset ${tzSign}${tzH}:${tzM}",
   "multiTimes": ["HH:MM"],
   "repeatRule": "none | daily | weekly | every_3_hours | every_30_minutes | ...",
   "priority": "low | medium | high",
@@ -153,7 +165,26 @@ Return ONLY valid JSON matching this exact schema:
       ? parsedObj.multiTimes
       : [];
 
-    let scheduledDate = parsedObj.scheduledAt ? new Date(parsedObj.scheduledAt) : null;
+    // Prefer exact localDateTime ("YYYY-MM-DD HH:MM:SS") to avoid LLM UTC offset arithmetic errors!
+    let scheduledDate = null;
+    if (typeof parsedObj.localDateTime === 'string') {
+      const lm = parsedObj.localDateTime
+        .trim()
+        .match(/^(\d{4})-(\d{2})-(\d{2})[\sT](\d{2}):(\d{2})(?::(\d{2}))?/);
+      if (lm) {
+        scheduledDate = new Date(
+          parseInt(lm[1], 10),
+          parseInt(lm[2], 10) - 1,
+          parseInt(lm[3], 10),
+          parseInt(lm[4], 10),
+          parseInt(lm[5], 10),
+          parseInt(lm[6] || '0', 10)
+        );
+      }
+    }
+    if (!scheduledDate || isNaN(scheduledDate.getTime())) {
+      scheduledDate = parsedObj.scheduledAt ? new Date(parsedObj.scheduledAt) : null;
+    }
     if (!scheduledDate || isNaN(scheduledDate.getTime())) {
       scheduledDate = new Date(referenceDate.getTime() + 60 * 1000);
     }
