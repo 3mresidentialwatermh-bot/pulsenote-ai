@@ -470,7 +470,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#1E1B4B',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 22
+    padding: 22,
+    paddingTop: Platform.OS === 'android' ? 48 : 28,
+    paddingBottom: Platform.OS === 'android' ? 72 : 34
   },
   topBadge: {
     flexDirection: 'row',

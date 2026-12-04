@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  SafeAreaView,
   View,
   Text,
   TouchableOpacity,
@@ -9,6 +8,7 @@ import {
   Platform,
   StatusBar as RNStatusBar
 } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
@@ -23,6 +23,7 @@ import FocusTimerModal from './src/components/FocusTimerModal';
 import { checkForAppUpdate, openApkUpdateDownload } from './src/utils/appUpdater';
 
 function MainShell() {
+  const insets = useSafeAreaInsets();
   const { user, loading, isOffline } = useAuth();
   const { reminders, logs } = useReminders();
   const [activeTab, setActiveTab] = useState('home'); // 'home' | 'timeline' | 'logs' | 'subscription'
@@ -56,8 +57,17 @@ function MainShell() {
     (r) => r.status === 'pending' || r.status === 'snoozed'
   ).length;
 
+  const topPad =
+    Platform.OS === 'web'
+      ? 0
+      : Math.max(insets.top || 0, Platform.OS === 'android' ? RNStatusBar.currentHeight || 0 : 0);
+  const bottomNavPad =
+    Platform.OS === 'web'
+      ? 12
+      : Math.max(insets.bottom || 0, Platform.OS === 'android' ? 24 : 12) + 10;
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <View style={[styles.safeArea, { paddingTop: topPad }]}>
       {/* Top App Bar */}
       <View style={styles.header}>
         <View style={styles.headerBrand}>
@@ -150,17 +160,17 @@ function MainShell() {
       <AlarmModal />
       <FocusTimerModal />
 
-      {/* Bottom Mobile Navigation Bar */}
-      <View style={styles.bottomNav}>
+      {/* Bottom Mobile Navigation Bar (Safe-Area Lifted Above Android System Bar + High Contrast) */}
+      <View style={[styles.bottomNav, { paddingBottom: bottomNavPad }]}>
         <TouchableOpacity
-          style={styles.navItem}
+          style={[styles.navItem, activeTab === 'home' && styles.navItemActive]}
           onPress={() => setActiveTab('home')}
         >
           <View style={styles.navIconWrap}>
             <Ionicons
               name={activeTab === 'home' ? 'alarm' : 'alarm-outline'}
-              size={22}
-              color={activeTab === 'home' ? '#818CF8' : '#64748B'}
+              size={23}
+              color={activeTab === 'home' ? '#FFFFFF' : '#CBD5E1'}
             />
             {activeAlarmsCount > 0 && (
               <View style={styles.navBadge}>
@@ -179,14 +189,14 @@ function MainShell() {
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.navItem}
+          style={[styles.navItem, activeTab === 'timeline' && styles.navItemActive]}
           onPress={() => setActiveTab('timeline')}
         >
           <View style={styles.navIconWrap}>
             <Ionicons
               name={activeTab === 'timeline' ? 'calendar' : 'calendar-outline'}
-              size={22}
-              color={activeTab === 'timeline' ? '#818CF8' : '#64748B'}
+              size={23}
+              color={activeTab === 'timeline' ? '#FFFFFF' : '#CBD5E1'}
             />
           </View>
           <Text
@@ -195,12 +205,12 @@ function MainShell() {
               activeTab === 'timeline' && styles.navLabelActive
             ]}
           >
-            24h Timeline
+            Timeline
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.navItem}
+          style={[styles.navItem, activeTab === 'logs' && styles.navItemActive]}
           onPress={() => setActiveTab('logs')}
         >
           <View style={styles.navIconWrap}>
@@ -208,11 +218,11 @@ function MainShell() {
               name={
                 activeTab === 'logs' ? 'list-circle' : 'list-circle-outline'
               }
-              size={22}
-              color={activeTab === 'logs' ? '#818CF8' : '#64748B'}
+              size={23}
+              color={activeTab === 'logs' ? '#FFFFFF' : '#CBD5E1'}
             />
             {logs.length > 0 && (
-              <View style={[styles.navBadge, { backgroundColor: '#334155' }]}>
+              <View style={[styles.navBadge, { backgroundColor: '#0284C7' }]}>
                 <Text style={styles.navBadgeText}>{logs.length}</Text>
               </View>
             )}
@@ -228,13 +238,13 @@ function MainShell() {
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.navItem}
+          style={[styles.navItem, activeTab === 'subscription' && styles.navItemActive]}
           onPress={() => setActiveTab('subscription')}
         >
           <Ionicons
             name={activeTab === 'subscription' ? 'diamond' : 'diamond-outline'}
-            size={22}
-            color={activeTab === 'subscription' ? '#818CF8' : '#64748B'}
+            size={23}
+            color={activeTab === 'subscription' ? '#FFFFFF' : '#CBD5E1'}
           />
           <Text
             style={[
@@ -246,26 +256,27 @@ function MainShell() {
           </Text>
         </TouchableOpacity>
       </View>
-    </SafeAreaView>
+    </View>
   );
 }
 
 export default function App() {
   return (
-    <AuthProvider>
-      <ReminderProvider>
-        <StatusBar style="light" />
-        <MainShell />
-      </ReminderProvider>
-    </AuthProvider>
+    <SafeAreaProvider>
+      <AuthProvider>
+        <ReminderProvider>
+          <StatusBar style="light" />
+          <MainShell />
+        </ReminderProvider>
+      </AuthProvider>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#0F172A',
-    paddingTop: Platform.OS === 'android' ? RNStatusBar.currentHeight : 0
+    backgroundColor: '#0F172A'
   },
   loadingScreen: {
     flex: 1,
@@ -333,26 +344,33 @@ const styles = StyleSheet.create({
   },
   bottomNav: {
     flexDirection: 'row',
-    backgroundColor: '#1E293B',
-    borderTopWidth: 1,
-    borderTopColor: '#334155',
-    paddingVertical: 10,
-    paddingHorizontal: 12
+    backgroundColor: '#0B1120',
+    borderTopWidth: 1.5,
+    borderTopColor: '#475569',
+    paddingTop: 10,
+    paddingHorizontal: 8,
+    gap: 6
   },
   navItem: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    borderRadius: 12,
     gap: 4
+  },
+  navItemActive: {
+    backgroundColor: '#4F46E5'
   },
   navIconWrap: {
     position: 'relative'
   },
   navBadge: {
     position: 'absolute',
-    top: -5,
-    right: -12,
-    backgroundColor: '#4F46E5',
+    top: -6,
+    right: -13,
+    backgroundColor: '#EF4444',
     paddingHorizontal: 5,
     paddingVertical: 1,
     borderRadius: 999,
@@ -365,12 +383,12 @@ const styles = StyleSheet.create({
     fontWeight: '800'
   },
   navLabel: {
-    color: '#64748B',
-    fontSize: 12,
-    fontWeight: '600'
+    color: '#E2E8F0',
+    fontSize: 11,
+    fontWeight: '700'
   },
   navLabelActive: {
-    color: '#818CF8',
-    fontWeight: '700'
+    color: '#FFFFFF',
+    fontWeight: '800'
   }
 });
