@@ -244,7 +244,10 @@ export default function HomeScreen({ onNavigateTab }) {
     keepAliveArmed,
     armScreenOffKeepAlive,
     nativeAlarmsArmedCount,
-    openAndroidAlarmSettings
+    androidDiagnostics,
+    openAndroidAlarmSettings,
+    openAndroidExactAlarmSettings,
+    requestAndroidBatteryUnrestricted
   } = useReminders();
   const [autoSyncOsAlarm, setAutoSyncOsAlarm] = useState(true);
   const [clockSyncModalRem, setClockSyncModalRem] = useState(null);
@@ -920,8 +923,16 @@ export default function HomeScreen({ onNavigateTab }) {
           style={[
             styles.composerCard,
             {
-              backgroundColor: 'rgba(16, 185, 129, 0.14)',
-              borderColor: 'rgba(52, 211, 153, 0.5)',
+              backgroundColor:
+                androidDiagnostics?.canScheduleExactAlarms &&
+                androidDiagnostics?.isIgnoringBatteryOptimizations
+                  ? 'rgba(16, 185, 129, 0.14)'
+                  : 'rgba(245, 158, 11, 0.16)',
+              borderColor:
+                androidDiagnostics?.canScheduleExactAlarms &&
+                androidDiagnostics?.isIgnoringBatteryOptimizations
+                  ? 'rgba(52, 211, 153, 0.5)'
+                  : 'rgba(251, 191, 36, 0.6)',
               paddingVertical: 12
             }
           ]}
@@ -937,32 +948,85 @@ export default function HomeScreen({ onNavigateTab }) {
           >
             <View style={{ flex: 1, minWidth: 210 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Ionicons name="shield-checkmark" size={18} color="#34D399" />
+                <Ionicons
+                  name={
+                    androidDiagnostics?.canScheduleExactAlarms &&
+                    androidDiagnostics?.isIgnoringBatteryOptimizations
+                      ? 'shield-checkmark'
+                      : 'warning'
+                  }
+                  size={18}
+                  color={
+                    androidDiagnostics?.canScheduleExactAlarms &&
+                    androidDiagnostics?.isIgnoringBatteryOptimizations
+                      ? '#34D399'
+                      : '#FBBF24'
+                  }
+                />
                 <Text style={{ color: '#F8FAFC', fontSize: 13, fontWeight: '800' }}>
-                  🔔 Native Android Hardware AlarmManager Active ({nativeAlarmsArmedCount} Armed)
+                  🔔 Native AlarmClock Engine: {nativeAlarmsArmedCount} Alarm(s) Armed
                 </Text>
               </View>
               <Text style={{ color: '#CBD5E1', fontSize: 11, marginTop: 3 }}>
-                All daily & scheduled alarms are registered directly in Android OS AlarmClock — they ring loudly on locked screens, offline, and even if the app is never opened!
+                Exact Alarms:{' '}
+                {androidDiagnostics?.canScheduleExactAlarms ? '✅ ALLOWED' : '❌ BLOCKED (Tap Fix)'}{' '}
+                • Battery Unrestricted:{' '}
+                {androidDiagnostics?.isIgnoringBatteryOptimizations
+                  ? '✅ ALLOWED'
+                  : '⚠️ RESTRICTED (Tap Fix)'}
               </Text>
             </View>
-            <TouchableOpacity
-              style={[
-                styles.presetChip,
-                {
-                  backgroundColor: '#059669',
-                  borderColor: '#34D399',
-                  paddingVertical: 8,
-                  paddingHorizontal: 12
+
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {!androidDiagnostics?.isIgnoringBatteryOptimizations && (
+                <TouchableOpacity
+                  style={[
+                    styles.presetChip,
+                    {
+                      backgroundColor: '#F59E0B',
+                      borderColor: '#FBBF24',
+                      paddingVertical: 8,
+                      paddingHorizontal: 12
+                    }
+                  ]}
+                  onPress={() =>
+                    requestAndroidBatteryUnrestricted &&
+                    requestAndroidBatteryUnrestricted()
+                  }
+                >
+                  <Ionicons name="battery-charging" size={14} color="#0F172A" />
+                  <Text style={{ color: '#0F172A', fontWeight: '800', fontSize: 12 }}>
+                    ⚡ Allow Unrestricted Battery
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              <TouchableOpacity
+                style={[
+                  styles.presetChip,
+                  {
+                    backgroundColor: androidDiagnostics?.canScheduleExactAlarms
+                      ? '#059669'
+                      : '#EF4444',
+                    borderColor: androidDiagnostics?.canScheduleExactAlarms
+                      ? '#34D399'
+                      : '#F87171',
+                    paddingVertical: 8,
+                    paddingHorizontal: 12
+                  }
+                ]}
+                onPress={() =>
+                  openAndroidExactAlarmSettings && openAndroidExactAlarmSettings()
                 }
-              ]}
-              onPress={() => openAndroidAlarmSettings && openAndroidAlarmSettings()}
-            >
-              <Ionicons name="settings-outline" size={14} color="#FFFFFF" />
-              <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>
-                OS Alarm Settings
-              </Text>
-            </TouchableOpacity>
+              >
+                <Ionicons name="alarm-outline" size={14} color="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>
+                  {androidDiagnostics?.canScheduleExactAlarms
+                    ? 'Exact Alarm Settings'
+                    : '⚠️ Allow Exact Alarms'}
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       ) : (

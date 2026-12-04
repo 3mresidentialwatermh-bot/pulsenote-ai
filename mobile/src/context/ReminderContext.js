@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { Vibration, Platform } from 'react-native';
+import { Vibration, Platform, AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { apiRequest, API_BASE_URL } from '../config/api';
@@ -14,6 +14,10 @@ import { parseReminderLocally, getLocalRepeatRuleMeta } from '../utils/localPars
 import {
   initializeNativeAndroidAlarms,
   syncAllNativeAndroidAlarms,
+  stopNativeHardwareRinging,
+  getNativeAlarmDiagnostics,
+  openAndroidExactAlarmSettings,
+  requestAndroidBatteryUnrestricted,
   openAndroidAlarmSettings
 } from '../utils/nativeAlarmEngine';
 
@@ -46,7 +50,15 @@ export function ReminderProvider({ children }) {
   const [pushStatus, setPushStatus] = useState('checking'); // 'checking' | 'enabled' | 'prompt' | 'denied' | 'unsupported'
   const [keepAliveArmed, setKeepAliveArmed] = useState(false);
   const [nativeAlarmsArmedCount, setNativeAlarmsArmedCount] = useState(0);
+  const [androidDiagnostics, setAndroidDiagnostics] = useState({
+    canScheduleExactAlarms: true,
+    isIgnoringBatteryOptimizations: true,
+    armedCount: 0,
+    isRinging: false,
+    ringingReminderId: ''
+  });
   const [loading, setLoading] = useState(false);
+  const hasHydratedRemindersRef = useRef(false);
 
   const armScreenOffKeepAlive = useCallback(() => {
     const pending = reminders.filter(
@@ -137,8 +149,11 @@ export function ReminderProvider({ children }) {
       const logList = logJson ? JSON.parse(logJson) : [];
       setReminders(remList);
       setLogs(logList);
+      hasHydratedRemindersRef.current = true;
       recomputeLocalStatsAndAnalytics(remList, logList);
-    } catch (e) {}
+    } catch (e) {
+      hasHydratedRemindersRef.current = true;
+    }
   }, [user?.streak_days]);
 
   const fetchReminders = useCallback(async () => {
@@ -210,57 +225,55 @@ export function ReminderProvider({ children }) {
     }
   }, [token, fetchReminders, fetchLogs]);
 
-  // Initialize Native Android Hardware AlarmManager channels & Lock-Screen Notification Action Listeners
+  const refreshAndroidDiagnostics = useCallback(async () => {
+    if (Platform.OS !== 'android') return null;
+    const diag = await getNativeAlarmDiagnostics();
+    setAndroidDiagnostics(diag);
+    setNativeAlarmsArmedCount(diag.armedCount || 0);
+    return diag;
+  }, []);
+
+  // Initialize Native Android Hardware AlarmManager Service & check if app was launched over lock screen by a ringing alarm
   useEffect(() => {
     if (Platform.OS === 'web') return;
 
-    initializeNativeAndroidAlarms().then(({ granted, scheduledCount }) => {
-      if (granted) setPushStatus('enabled');
-      setNativeAlarmsArmedCount(scheduledCount || 0);
+    initializeNativeAndroidAlarms().then((diag) => {
+      if (diag.granted) setPushStatus('enabled');
+      setAndroidDiagnostics(diag);
+      setNativeAlarmsArmedCount(diag.armedCount || 0);
     });
 
-    const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
-      const data = notification?.request?.content?.data || {};
-      if (data.reminderId) {
-        const match = reminders.find((r) => r.id === data.reminderId);
-        if (match && !activeAlarm) {
-          triggerAlarmNow(match);
-        }
-      }
-    });
-
-    const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const actionId = response?.actionIdentifier;
-      const data = response?.notification?.request?.content?.data || {};
-      if (!data.reminderId) return;
-
-      if (actionId === 'COMPLETE_TASK') {
-        handleReminderAction(data.reminderId, 'complete');
-      } else if (actionId === 'SNOOZE_10M') {
-        handleReminderAction(data.reminderId, 'snooze', 10);
-      } else {
-        const match = reminders.find((r) => r.id === data.reminderId);
-        if (match) {
-          triggerAlarmNow(match);
-        }
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        refreshAndroidDiagnostics().then((diag) => {
+          if (diag?.isRinging && diag.ringingReminderId) {
+            const match = reminders.find((r) => String(r.id) === String(diag.ringingReminderId));
+            if (match && !activeAlarm) {
+              setActiveAlarm(match);
+            }
+          }
+        });
       }
     });
 
     return () => {
-      receivedSub.remove();
-      responseSub.remove();
+      appStateSub.remove();
     };
-  }, [reminders, activeAlarm]);
+  }, [reminders, activeAlarm, refreshAndroidDiagnostics]);
 
-  // Sync reminders list into Android Hardware AlarmManager (native) OR Service Worker + Keep-Alive (web)
+  // Sync reminders list into Android Hardware AlarmManager (ONLY AFTER local hydration completes — prevents startup alarm wipe!)
   useEffect(() => {
     const pending = reminders.filter(
       (r) => r.status === 'pending' || r.status === 'snoozed'
     );
 
     if (Platform.OS !== 'web') {
+      if (!hasHydratedRemindersRef.current) return;
       syncAllNativeAndroidAlarms(reminders)
-        .then((count) => setNativeAlarmsArmedCount(count))
+        .then((count) => {
+          setNativeAlarmsArmedCount(count);
+          refreshAndroidDiagnostics();
+        })
         .catch(() => {});
       return;
     }
@@ -849,6 +862,7 @@ export function ReminderProvider({ children }) {
 
   async function handleReminderAction(reminderId, action, snoozeMinutes = 5) {
     stopAlarmRinging();
+    stopNativeHardwareRinging();
     if (Platform.OS !== 'web') {
       Vibration.cancel();
     }
@@ -913,6 +927,7 @@ export function ReminderProvider({ children }) {
 
   async function deleteReminder(reminderId) {
     stopAlarmRinging();
+    stopNativeHardwareRinging();
     if (Platform.OS !== 'web') {
       Vibration.cancel();
     }
@@ -1008,7 +1023,11 @@ export function ReminderProvider({ children }) {
         keepAliveArmed,
         armScreenOffKeepAlive,
         nativeAlarmsArmedCount,
+        androidDiagnostics,
+        refreshAndroidDiagnostics,
         openAndroidAlarmSettings,
+        openAndroidExactAlarmSettings,
+        requestAndroidBatteryUnrestricted,
         loading,
         fetchReminders,
         fetchLogs,
