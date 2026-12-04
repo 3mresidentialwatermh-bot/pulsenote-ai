@@ -26,6 +26,11 @@ import {
   speakTextAloud,
   previewAlarmTone
 } from '../utils/sound';
+import {
+  scheduleNativeTestAlarm,
+  stopNativeHardwareRinging,
+  requestFullScreenIntentPermission
+} from '../utils/nativeAlarmEngine';
 import { parseReminderLocally } from '../utils/localParser';
 
 const QUICK_PRESETS = [
@@ -997,6 +1002,69 @@ export default function HomeScreen({ onNavigateTab }) {
                   <Ionicons name="battery-charging" size={14} color="#0F172A" />
                   <Text style={{ color: '#0F172A', fontWeight: '800', fontSize: 12 }}>
                     ⚡ Allow Unrestricted Battery
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              <TouchableOpacity
+                style={[
+                  styles.presetChip,
+                  {
+                    backgroundColor: '#0284C7',
+                    borderColor: '#38BDF8',
+                    paddingVertical: 8,
+                    paddingHorizontal: 12
+                  }
+                ]}
+                onPress={async () => {
+                  await scheduleNativeTestAlarm(10);
+                  setBannerSuccess(
+                    '🧪 10-Second Hardware Alarm Armed! LOCK YOUR PHONE SCREEN RIGHT NOW — it will wake up and ring loudly in 10 seconds!'
+                  );
+                }}
+              >
+                <Ionicons name="alarm" size={14} color="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 12 }}>
+                  🧪 Test 10s Lock-Screen Alarm
+                </Text>
+              </TouchableOpacity>
+
+              {androidDiagnostics?.canUseFullScreenIntent === false && (
+                <TouchableOpacity
+                  style={[
+                    styles.presetChip,
+                    {
+                      backgroundColor: '#F59E0B',
+                      borderColor: '#FBBF24',
+                      paddingVertical: 8,
+                      paddingHorizontal: 12
+                    }
+                  ]}
+                  onPress={() => requestFullScreenIntentPermission()}
+                >
+                  <Ionicons name="phone-portrait" size={14} color="#0F172A" />
+                  <Text style={{ color: '#0F172A', fontWeight: '800', fontSize: 12 }}>
+                    ⚠️ Allow Lock-Screen Pop-up
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              {androidDiagnostics?.isRinging && (
+                <TouchableOpacity
+                  style={[
+                    styles.presetChip,
+                    {
+                      backgroundColor: '#EF4444',
+                      borderColor: '#F87171',
+                      paddingVertical: 8,
+                      paddingHorizontal: 12
+                    }
+                  ]}
+                  onPress={() => stopNativeHardwareRinging()}
+                >
+                  <Ionicons name="stop-circle" size={14} color="#FFFFFF" />
+                  <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 12 }}>
+                    ⏹️ Stop Ringing
                   </Text>
                 </TouchableOpacity>
               )}

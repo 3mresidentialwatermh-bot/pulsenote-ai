@@ -5,21 +5,39 @@ import { getLocalRepeatRuleMeta } from './localParser';
 export const ALARM_CHANNEL_ID = 'pulsenote-hardware-alarm-v1';
 export const ALARM_CATEGORY_ID = 'PULSENOTE_ALARM_ACTIONS';
 
-const { PulseAlarmModule } = NativeModules || {};
+const NativeAlarm = Platform.OS === 'android' ? NativeModules.PulseNoteAlarm : null;
 
 let initialized = false;
+let syncQueuePromise = Promise.resolve(0);
 
-/**
- * Configures Android notification permissions and verifies our native Kotlin
- * Hardware AlarmClock Service (`PulseAlarmModule` / `AlarmManager.setAlarmClock`).
- */
+export async function getNativeAlarmDiagnostics() {
+  const defaults = {
+    canScheduleExactAlarms: true,
+    canUseFullScreenIntent: true,
+    isIgnoringBatteryOptimizations: true,
+    armedCount: 0,
+    isRinging: false,
+    ringingReminderId: ''
+  };
+  if (Platform.OS !== 'android' || !NativeAlarm || !NativeAlarm.getAlarmHealth) {
+    return defaults;
+  }
+  try {
+    const h = await NativeAlarm.getAlarmHealth();
+    return { ...defaults, ...(h || {}) };
+  } catch (e) {
+    return defaults;
+  }
+}
+
 export async function initializeNativeAndroidAlarms() {
   if (Platform.OS === 'web') {
     return {
       granted: false,
-      scheduledCount: 0,
-      canScheduleExactAlarms: false,
-      isIgnoringBatteryOptimizations: false,
+      canScheduleExactAlarms: true,
+      canUseFullScreenIntent: true,
+      isIgnoringBatteryOptimizations: true,
+      armedCount: 0,
       isRinging: false,
       ringingReminderId: ''
     };
@@ -36,20 +54,12 @@ export async function initializeNativeAndroidAlarms() {
     })
   });
 
-  // Request runtime notification permission (Android 13+ POST_NOTIFICATIONS & iOS)
   let finalStatus = 'undetermined';
   try {
     const existing = await Notifications.getPermissionsAsync();
     finalStatus = existing.status;
     if (finalStatus !== 'granted') {
-      const req = await Notifications.requestPermissionsAsync({
-        ios: {
-          allowAlert: true,
-          allowBadge: true,
-          allowSound: true,
-          allowCriticalAlerts: true
-        }
-      });
+      const req = await Notifications.requestPermissionsAsync();
       finalStatus = req.status;
     }
   } catch (err) {
@@ -60,135 +70,95 @@ export async function initializeNativeAndroidAlarms() {
   const diag = await getNativeAlarmDiagnostics();
   return {
     granted: finalStatus === 'granted',
-    scheduledCount: diag.armedCount,
     ...diag
   };
 }
 
-export async function getNativeAlarmDiagnostics() {
-  if (Platform.OS === 'android' && PulseAlarmModule && PulseAlarmModule.getAlarmDiagnostics) {
-    try {
-      const diag = await PulseAlarmModule.getAlarmDiagnostics();
-      return {
-        canScheduleExactAlarms: !!diag?.canScheduleExactAlarms,
-        isIgnoringBatteryOptimizations: !!diag?.isIgnoringBatteryOptimizations,
-        armedCount: Number(diag?.armedCount || 0),
-        isRinging: !!diag?.isRinging,
-        ringingReminderId: diag?.ringingReminderId || ''
-      };
-    } catch (e) {}
-  }
-  return {
-    canScheduleExactAlarms: true,
-    isIgnoringBatteryOptimizations: true,
-    armedCount: 0,
-    isRinging: false,
-    ringingReminderId: ''
-  };
-}
-
 /**
- * Stops the native Android Foreground Alarm Service (`PulseAlarmService`) immediately
- * when the user completes, snoozes, or dismisses an alarm inside the app.
+ * Serialized (race-free) sync of ALL active reminders directly into our dedicated Kotlin
+ * AlarmManager.setAlarmClock() + looping USAGE_ALARM MediaPlayer Foreground Service!
  */
-export async function stopNativeHardwareRinging() {
-  if (Platform.OS === 'android' && PulseAlarmModule && PulseAlarmModule.stopRinging) {
-    try {
-      await PulseAlarmModule.stopRinging();
-    } catch (e) {}
-  }
-}
+export function syncAllNativeAndroidAlarms(reminders = []) {
+  if (Platform.OS !== 'android') return Promise.resolve(0);
 
-/**
- * Syncs ALL active (pending / snoozed) reminders directly into our native Kotlin
- * `PulseAlarmScheduler` (`AlarmManager.setAlarmClock()` + `PulseAlarmService` loud looping audio + Full-Screen Wake-Up!).
- *
- * - Daily recurring alarms auto-reschedule +24h right inside Kotlin `PulseAlarmReceiver` even if app is NEVER opened!
- * - Custom intervals (e.g. every 3 hours) auto-reschedule +intervalMs right inside Kotlin!
- * - Survives Doze Mode, screen lock, app swipe-close, silent/DND mode, and phone reboots!
- */
-export async function syncAllNativeAndroidAlarms(reminders = []) {
-  if (Platform.OS === 'web') return 0;
-  if (!initialized) {
-    await initializeNativeAndroidAlarms();
-  }
-
-  const now = Date.now();
-  const active = reminders.filter(
-    (r) => r.status === 'pending' || r.status === 'snoozed'
-  );
-
-  // Use our dedicated native Kotlin AlarmClock + Foreground Ringing Service on Android!
-  if (Platform.OS === 'android' && PulseAlarmModule && PulseAlarmModule.syncAlarms) {
-    try {
-      // Cancel any old expo-notifications leftovers so alarms don't double-fire
-      await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
-
-      const payload = [];
-      for (const rem of active) {
-        const schedDate = new Date(rem.scheduled_at);
-        if (isNaN(schedDate.getTime())) continue;
-
-        const repeatRule = rem.repeat_rule || 'none';
-        const repeatMeta = getLocalRepeatRuleMeta(repeatRule);
-        const intervalMs = repeatMeta.isRecurring ? repeatMeta.intervalMs : 0;
-
-        let triggerAtMillis = schedDate.getTime();
-        if (triggerAtMillis <= now + 1000 && intervalMs > 0) {
-          while (triggerAtMillis <= now + 1000) {
-            triggerAtMillis += intervalMs;
-          }
-        }
-        if (triggerAtMillis <= now + 500) continue;
-
-        payload.push({
-          id: String(rem.id),
-          title: rem.title || 'PulseNote Alarm',
-          body: rem.raw_input || '',
-          triggerAtMillis,
-          repeatRule,
-          intervalMs
-        });
-      }
-
-      const armedCount = await PulseAlarmModule.syncAlarms(JSON.stringify(payload));
-      return Number(armedCount || 0);
-    } catch (err) {
-      console.warn('PulseAlarmModule sync failed:', err?.message);
+  syncQueuePromise = syncQueuePromise.then(async () => {
+    if (!initialized) {
+      await initializeNativeAndroidAlarms();
     }
-  }
 
-  return 0;
+    const active = (reminders || []).filter(
+      (r) => r.status === 'pending' || r.status === 'snoozed'
+    );
+
+    if (NativeAlarm && NativeAlarm.syncAlarms) {
+      const payload = active
+        .map((rem) => {
+          const dt = new Date(rem.scheduled_at);
+          if (isNaN(dt.getTime())) return null;
+          const repeatRule = rem.repeat_rule || 'none';
+          const meta = getLocalRepeatRuleMeta(repeatRule);
+          return {
+            id: String(rem.id),
+            title: String(rem.title || 'PulseNote Alarm'),
+            rawInput: String(rem.raw_input || ''),
+            triggerAtMillis: dt.getTime(),
+            repeatRule,
+            intervalMs: meta.isRecurring ? meta.intervalMs : 0
+          };
+        })
+        .filter(Boolean);
+
+      try {
+        const armed = await NativeAlarm.syncAlarms(JSON.stringify(payload));
+        return typeof armed === 'number' ? armed : payload.length;
+      } catch (err) {
+        console.warn('Native Kotlin syncAlarms failed:', err?.message);
+      }
+    }
+
+    return 0;
+  });
+
+  return syncQueuePromise;
 }
 
-export async function openAndroidExactAlarmSettings() {
-  if (Platform.OS === 'android' && PulseAlarmModule && PulseAlarmModule.openExactAlarmSettings) {
+export async function stopNativeHardwareRinging() {
+  if (Platform.OS === 'android' && NativeAlarm && NativeAlarm.stopRingingAlarm) {
     try {
-      PulseAlarmModule.openExactAlarmSettings();
-      return;
+      await NativeAlarm.stopRingingAlarm();
     } catch (e) {}
-  }
-  if (Platform.OS === 'android') {
-    await Linking.openSettings().catch(() => {});
   }
 }
 
-export async function requestAndroidBatteryUnrestricted() {
-  if (
-    Platform.OS === 'android' &&
-    PulseAlarmModule &&
-    PulseAlarmModule.requestIgnoreBatteryOptimizations
-  ) {
-    try {
-      PulseAlarmModule.requestIgnoreBatteryOptimizations();
-      return;
-    } catch (e) {}
+export async function scheduleNativeTestAlarm(seconds = 10) {
+  if (Platform.OS === 'android' && NativeAlarm && NativeAlarm.scheduleTestAlarm) {
+    return await NativeAlarm.scheduleTestAlarm(seconds);
   }
-  if (Platform.OS === 'android') {
-    await Linking.openSettings().catch(() => {});
+  return false;
+}
+
+export function openAndroidExactAlarmSettings() {
+  if (Platform.OS === 'android' && NativeAlarm && NativeAlarm.requestExactAlarmPermission) {
+    NativeAlarm.requestExactAlarmPermission();
+  }
+}
+
+export function requestFullScreenIntentPermission() {
+  if (Platform.OS === 'android' && NativeAlarm && NativeAlarm.requestFullScreenIntentPermission) {
+    NativeAlarm.requestFullScreenIntentPermission();
+  }
+}
+
+export function requestAndroidBatteryUnrestricted() {
+  if (Platform.OS === 'android' && NativeAlarm && NativeAlarm.requestIgnoreBatteryOptimizations) {
+    NativeAlarm.requestIgnoreBatteryOptimizations();
   }
 }
 
 export async function openAndroidAlarmSettings() {
-  await openAndroidExactAlarmSettings();
+  if (Platform.OS === 'android') {
+    try {
+      await Linking.openSettings();
+    } catch (e) {}
+  }
 }
