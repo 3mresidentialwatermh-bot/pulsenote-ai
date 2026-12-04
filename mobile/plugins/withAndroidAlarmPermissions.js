@@ -55,11 +55,32 @@ function withAndroidAlarmPermissions(config) {
     return cfg;
   });
 
-  // 2. Ensure release APK is automatically signed with the debug keystore so it installs directly on any Android phone
+  // 2. Support permanent Release Keystore via env vars (for Google Play & seamless upgrades)
+  //    or fall back to Expo's deterministic debug keystore so every GitHub Actions build shares the exact same signature!
   config = withAppBuildGradle(config, (cfg) => {
     if (cfg.modResults && typeof cfg.modResults.contents === 'string') {
       let contents = cfg.modResults.contents;
-      if (
+      const hasCustomKeystore = !!(
+        process.env.ANDROID_KEYSTORE_PATH &&
+        process.env.ANDROID_KEYSTORE_PASSWORD &&
+        process.env.ANDROID_KEY_ALIAS &&
+        process.env.ANDROID_KEY_PASSWORD
+      );
+
+      if (hasCustomKeystore && !contents.includes('signingConfigs.release')) {
+        const releaseSigningBlock = `signingConfigs {
+        release {
+            storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
+            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+        }`;
+        contents = contents.replace(/signingConfigs\s*\{/, releaseSigningBlock);
+        contents = contents.replace(
+          /release\s*\{/,
+          'release {\n            signingConfig signingConfigs.release'
+        );
+      } else if (
         contents.includes('buildTypes {') &&
         contents.includes('release {') &&
         !contents.includes('signingConfig signingConfigs.debug')

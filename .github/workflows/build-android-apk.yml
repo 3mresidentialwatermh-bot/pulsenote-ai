@@ -33,12 +33,22 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Decode Permanent Release Keystore (if configured in Secrets)
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > "${{ github.workspace }}/pulsenote-release.keystore"
+          echo "ANDROID_KEYSTORE_PATH=${{ github.workspace }}/pulsenote-release.keystore" >> $GITHUB_ENV
+
       - name: Install Mobile Dependencies
         working-directory: mobile
         run: npm install --legacy-peer-deps
 
       - name: Generate Native Android Project (Expo Prebuild)
         working-directory: mobile
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: npx expo prebuild --platform android --clean --no-install
 
       - name: Verify AndroidManifest Exact Alarm Permissions
@@ -51,35 +61,58 @@ jobs:
         working-directory: mobile/android
         env:
           ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a,armeabi-v7a
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --max-workers=2
 
-      - name: Copy and Name APK
+      - name: Copy APK, Verify Signature, and Generate version.json Manifest
         run: |
           mkdir -p release-apk
           cp mobile/android/app/build/outputs/apk/release/app-release.apk release-apk/PulseNote-AI.apk
           ls -lh release-apk/PulseNote-AI.apk
+          keytool -printcert -jarfile release-apk/PulseNote-AI.apk | grep -E "Owner:|SHA256:" || true
+          node -e '
+            const fs = require("fs");
+            const app = JSON.parse(fs.readFileSync("mobile/app.json", "utf8"));
+            const version = app.expo.version || "1.2.0";
+            const versionCode = (app.expo.android && app.expo.android.versionCode) || 3;
+            const commitMsg = (process.env.COMMIT_MSG || "Latest PulseNote AI improvements and alarm updates").trim();
+            const manifest = {
+              version,
+              versionCode,
+              apkUrl: "https://github.com/3mresidentialwatermh-bot/pulsenote-ai/releases/download/android-apk-latest/PulseNote-AI.apk",
+              releaseNotes: commitMsg,
+              publishedAt: new Date().toISOString()
+            };
+            fs.writeFileSync("release-apk/version.json", JSON.stringify(manifest, null, 2));
+            console.log("Generated version.json:", manifest);
+          '
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
 
       - name: Upload PulseNote-AI.apk Artifact
         uses: actions/upload-artifact@v4
         with:
           name: PulseNote-AI-Android-APK
-          path: release-apk/PulseNote-AI.apk
+          path: |
+            release-apk/PulseNote-AI.apk
+            release-apk/version.json
           retention-days: 30
 
-      - name: Publish Direct Download GitHub Release
+      - name: Publish Direct Download GitHub Release (APK + Auto-Update version.json)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-apk-latest
-          name: PulseNote AI - Native Android APK (Hardware AlarmManager)
+          name: PulseNote AI - Native Android APK (Auto-Updating)
           body: |
             ## PulseNote AI Native Android APK
-            Install `PulseNote-AI.apk` directly on your Android phone for:
-            - **Real Android Hardware `AlarmManager.setAlarmClock()`** (rings on the exact second even when screen is locked overnight and app is closed)
-            - **Daily Recurring OS Alarms** that fire automatically every day without opening the app
-            - **15-second loud native alarm sound** (`alarm_ring.wav`) over the Android Alarm audio stream (bypasses Do Not Disturb)
-            - **Survives Phone Reboots** (`RECEIVE_BOOT_COMPLETED`) and works **100% Offline**
-          files: release-apk/PulseNote-AI.apk
+            Install `PulseNote-AI.apk` directly on your Android phone.
+            Built-in **In-App Auto-Updater** automatically checks `version.json` and notifies customers whenever a newer version is published!
+          files: |
+            release-apk/PulseNote-AI.apk
+            release-apk/version.json
           overwrite_files: true
           make_latest: true

@@ -11,6 +11,12 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { useReminders } from '../context/ReminderContext';
+import {
+  CURRENT_APP_VERSION,
+  CURRENT_VERSION_CODE,
+  checkForAppUpdate,
+  openApkUpdateDownload
+} from '../utils/appUpdater';
 
 export default function SubscriptionScreen() {
   const { user, updateSubscription, updatePreferences, logout } = useAuth();
@@ -18,6 +24,8 @@ export default function SubscriptionScreen() {
 
   const [updating, setUpdating] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [appUpdateResult, setAppUpdateResult] = useState(null);
   const [paymentGateway, setPaymentGateway] = useState('Stripe Card •••• 4242');
 
   // Quiet Hours & Multi-Channel Escalation local states
@@ -434,6 +442,99 @@ export default function SubscriptionScreen() {
             </Text>
           </TouchableOpacity>
         </View>
+      </View>
+
+      {/* App Version & 1-Tap In-App Auto-Updater Card */}
+      <View style={styles.accountCard}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <View style={{ flex: 1, minWidth: 180 }}>
+            <Text style={{ color: '#F8FAFC', fontSize: 16, fontWeight: '800' }}>
+              📲 App Updates & Version
+            </Text>
+            <Text style={{ color: '#94A3B8', fontSize: 12, marginTop: 3 }}>
+              Installed: PulseNote AI v{CURRENT_APP_VERSION} (Build {CURRENT_VERSION_CODE})
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#4F46E5',
+              paddingHorizontal: 14,
+              paddingVertical: 9,
+              borderRadius: 10,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6
+            }}
+            disabled={checkingUpdate}
+            onPress={async () => {
+              setCheckingUpdate(true);
+              const res = await checkForAppUpdate();
+              setAppUpdateResult(res);
+              setCheckingUpdate(false);
+            }}
+          >
+            {checkingUpdate ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <>
+                <Ionicons name="refresh-circle" size={16} color="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>
+                  Check for Updates
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
+
+        {appUpdateResult && (
+          <View
+            style={{
+              marginTop: 12,
+              backgroundColor: '#0F172A',
+              padding: 12,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: appUpdateResult.updateAvailable ? '#38BDF8' : '#334155',
+              gap: 8
+            }}
+          >
+            {appUpdateResult.error ? (
+              <Text style={{ color: '#FBBF24', fontSize: 12 }}>{appUpdateResult.error}</Text>
+            ) : appUpdateResult.updateAvailable ? (
+              <>
+                <Text style={{ color: '#7DD3FC', fontSize: 13, fontWeight: '800' }}>
+                  🚀 New Version Ready: v{appUpdateResult.latestVersion} (Build {appUpdateResult.latestVersionCode})
+                </Text>
+                <Text style={{ color: '#CBD5E1', fontSize: 12 }}>
+                  {appUpdateResult.releaseNotes}
+                </Text>
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: '#0284C7',
+                    paddingVertical: 10,
+                    borderRadius: 10,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    marginTop: 4
+                  }}
+                  onPress={() => openApkUpdateDownload(appUpdateResult.apkUrl)}
+                >
+                  <Ionicons name="cloud-download" size={18} color="#FFFFFF" />
+                  <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>
+                    Download & Install v{appUpdateResult.latestVersion} APK
+                  </Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <Text style={{ color: '#34D399', fontSize: 12, fontWeight: '700' }}>
+                ✓ You are running the latest version (v{CURRENT_APP_VERSION}).
+              </Text>
+            )}
+          </View>
+        )}
       </View>
 
       <TouchableOpacity style={styles.logoutBtn} onPress={logout}>

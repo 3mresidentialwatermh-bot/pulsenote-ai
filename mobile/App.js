@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   SafeAreaView,
   View,
@@ -20,11 +20,24 @@ import LogsScreen from './src/screens/LogsScreen';
 import SubscriptionScreen from './src/screens/SubscriptionScreen';
 import AlarmModal from './src/components/AlarmModal';
 import FocusTimerModal from './src/components/FocusTimerModal';
+import { checkForAppUpdate, openApkUpdateDownload } from './src/utils/appUpdater';
 
 function MainShell() {
   const { user, loading, isOffline } = useAuth();
   const { reminders, logs } = useReminders();
-  const [activeTab, setActiveTab] = useState('home'); // 'home' | 'logs' | 'subscription'
+  const [activeTab, setActiveTab] = useState('home'); // 'home' | 'timeline' | 'logs' | 'subscription'
+  const [updateInfo, setUpdateInfo] = useState(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS === 'android') {
+      checkForAppUpdate().then((info) => {
+        if (info && info.updateAvailable) {
+          setUpdateInfo(info);
+        }
+      });
+    }
+  }, []);
 
   if (loading) {
     return (
@@ -78,6 +91,52 @@ function MainShell() {
           </Text>
         </TouchableOpacity>
       </View>
+
+      {/* Automatic In-App Update Available Banner (Android APK) */}
+      {updateInfo?.updateAvailable && !updateDismissed && (
+        <View
+          style={{
+            backgroundColor: '#1E3A8A',
+            borderBottomWidth: 1,
+            borderBottomColor: '#38BDF8',
+            paddingHorizontal: 14,
+            paddingVertical: 10,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10
+          }}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>
+              🚀 Update Available: PulseNote AI v{updateInfo.latestVersion}
+            </Text>
+            <Text style={{ color: '#BAE6FD', fontSize: 11, marginTop: 2 }} numberOfLines={2}>
+              {updateInfo.releaseNotes || 'New features and alarm reliability improvements ready.'}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#38BDF8',
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+              borderRadius: 10,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 5
+            }}
+            onPress={() => openApkUpdateDownload(updateInfo.apkUrl)}
+          >
+            <Ionicons name="cloud-download" size={15} color="#0F172A" />
+            <Text style={{ color: '#0F172A', fontWeight: '800', fontSize: 12 }}>
+              Update
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setUpdateDismissed(true)} style={{ padding: 4 }}>
+            <Ionicons name="close" size={18} color="#93C5FD" />
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Active Screen Content */}
       <View style={styles.body}>
